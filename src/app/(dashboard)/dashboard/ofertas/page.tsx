@@ -1,0 +1,179 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Loader2, PackageSearch, Plus, RefreshCw } from "lucide-react";
+import { PageHeader } from "@/components/dashboard/page-header";
+import { AddOfferDialog } from "@/components/offers/add-offer-dialog";
+import { OfferCard } from "@/components/offers/offer-card";
+import { Pagination } from "@/components/pagination";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useCategories, useOffers, type OfferFilters } from "@/hooks/use-api";
+import { useDebounce } from "@/hooks/use-debounce";
+import { readBookmarkletPrefill, type BookmarkletPrefill } from "@/lib/bookmarklet";
+import { apiFetch } from "@/lib/fetcher";
+import type { FetchRunSummary } from "@/lib/types";
+import type { OfferStatusValue } from "@/lib/validations";
+
+export default function OfertasPage() {
+  const [categoryId, setCategoryId] = useState("all");
+  const [status, setStatus] = useState<OfferStatusValue | "all">("PENDING");
+  const [minDiscount, setMinDiscount] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [addOpen, setAddOpen] = useState(false);
+  const [prefill, setPrefill] = useState<BookmarkletPrefill | null>(null);
+
+  // Chegada pelo favorito "Enviar para curadoria" (?add=1&title=...): abre o formulário preenchido.
+  useEffect(() => {
+    const data = readBookmarkletPrefill(window.location.search);
+    if (!data) return;
+    setPrefill(data);
+    setAddOpen(true);
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+
+  function openAdd(o: boolean) {
+    setAddOpen(o);
+    if (!o) setPrefill(null);
+  }
+
+  const debouncedSearch = useDebounce(search.trim());
+  const debouncedDiscount = useDebounce(minDiscount);
+
+  const filters: OfferFilters = {
+    categoryId,
+    status,
+    minDiscount: debouncedDiscount || undefined,
+    dateFrom: dateFrom || undefined,
+    search: debouncedSearch || undefined,
+    page,
+    pageSize: 24,
+  };
+
+  const categories = useCategories();
+  const offers = useOffers(filters);
+  const qc = useQueryClient();
+
+  const runNow = useMutation({
+    mutationFn: () => apiFetch<FetchRunSummary>("/api/rules/run", { method: "POST", json: {} }),
+    onSuccess: (s) => {
+      qc.invalidateQueries({ queryKey: ["offers"] });
+      qc.invalidateQueries({ queryKey: ["stats"] });
+      if (s.errors.length) toast.warning(`${s.created} nova(s) oferta(s). Erros: ${s.errors.map((e) => e.message).join("; ")}`);
+      else toast.success(`${s.created} nova(s) oferta(s) de ${s.found} encontrada(s)`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const resetPage = <T,>(setter: (v: T) => void) => (v: T) => {
+    setter(v);
+    setPage(1);
+  };
+
+  return (
+    <div>
+      <PageHeader title="Ofertas" description="Copie o texto, baixe a imagem, publique e marque como publicado.">
+        <Button variant="outline" onClick={() => runNow.mutate()} disabled={runNow.isPending}>
+          {runNow.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+          Buscar agora
+        </Button>
+        <Button onClick={() => setAddOpen(true)}>
+          <Plus />
+          Adicionar oferta
+        </Button>
+      </PageHeader>
+      <AddOfferDialog open={addOpen} onOpenChange={openAdd} prefill={prefill} />
+
+      <Tabs value={categoryId} onValueChange={resetPage(setCategoryId)} className="mb-4">
+        <TabsList>
+          <TabsTrigger value="all">Todas</TabsTrigger>
+          {categories.data?.map((c) => (
+            <TabsTrigger key={c.id} value={c.id}>
+              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c.color }} />
+              {c.name}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+
+      <div className="mb-6 grid gap-3 rounded-lg border bg-background p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="space-y-1.5">
+          <Label>Status</Label>
+          <Select value={status} onValueChange={(v) => resetPage(setStatus)(v as OfferStatusValue | "all")}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="PENDING">Pendentes</SelectItem>
+              <SelectItem value="PUBLISHED">Publicadas</SelectItem>
+              <SelectItem value="REJECTED">Descartadas</SelectItem>
+              <SelectItem value="all">Todos</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="minDiscount">Desconto mínimo (%)</Label>
+          <Input
+            id="minDiscount"
+            type="number"
+            min={0}
+            max={100}
+            placeholder="0"
+            value={minDiscount}
+            onChange={(e) => resetPage(setMinDiscount)(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="dateFrom">A partir de</Label>
+          <Input id="dateFrom" type="date" value={dateFrom} onChange={(e) => resetPage(setDateFrom)(e.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="search">Buscar título</Label>
+          <Input
+            id="search"
+            placeholder="Ex.: fone bluetooth"
+            value={search}
+            onChange={(e) => resetPage(setSearch)(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {offers.isLoading ? (
+        <div className="flex justify-center py-20">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+      ) : offers.isError ? (
+        <p className="py-20 text-center text-destructive">{offers.error.message}</p>
+      ) : !offers.data?.items.length ? (
+        <div className="flex flex-col items-center gap-2 py-20 text-center text-muted-foreground">
+          <PackageSearch className="h-10 w-10" />
+          <p>Nenhuma oferta encontrada com esses filtros.</p>
+          <p className="text-sm">Cadastre regras de busca e aguarde o cron, ou clique em &quot;Buscar agora&quot;.</p>
+        </div>
+      ) : (
+        <>
+          <div
+            className={`grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 ${offers.isFetching ? "opacity-70" : ""}`}
+          >
+            {offers.data.items.map((o) => (
+              <OfferCard key={o.id} offer={o} />
+            ))}
+          </div>
+          <Pagination
+            page={offers.data.page}
+            totalPages={offers.data.totalPages}
+            total={offers.data.total}
+            onChange={setPage}
+          />
+        </>
+      )}
+    </div>
+  );
+}

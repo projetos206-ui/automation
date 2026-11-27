@@ -1,0 +1,82 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url       = env("DATABASE_URL") // Neon: conexão "pooled" (host com -pooler), usada pelo app
+  directUrl = env("DIRECT_URL") // Neon: conexão direta (sem -pooler), usada pelo prisma migrate
+}
+
+enum OfferStatus {
+  PENDING
+  PUBLISHED
+  REJECTED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String?
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Category {
+  id        String       @id @default(cuid())
+  name      String       @unique
+  color     String       @default("#ee4d2d")
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  offers    Offer[]
+  rules     SearchRule[]
+}
+
+model Offer {
+  id              String      @id @default(cuid())
+  categoryId      String
+  category        Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  shopeeItemId    String      @unique
+  title           String
+  price           Decimal     @db.Decimal(12, 2)
+  originalPrice   Decimal?    @db.Decimal(12, 2)
+  discountPercent Int         @default(0)
+  imageUrl        String
+  affiliateLink   String
+  aiText          String?     @db.Text
+  status          OfferStatus @default(PENDING)
+  publishedAt     DateTime?
+  publishedWhere  String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([status, createdAt])
+  @@index([categoryId, status])
+  @@index([publishedAt])
+}
+
+model SearchRule {
+  id            String    @id @default(cuid())
+  categoryId    String
+  category      Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  keyword       String
+  minDiscount   Int       @default(0)
+  /// Taxa de comissão mínima em % (ex.: 5 = 5%)
+  minCommission Float     @default(0)
+  maxResults    Int       @default(20)
+  isActive      Boolean   @default(true)
+  lastRunAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([isActive])
+}
+
+/// Credenciais da API de Afiliados criptografadas com AES-256-GCM (linha única, id = "shopee").
+model IntegrationCredential {
+  id           String   @id
+  appIdEnc     String
+  secretKeyEnc String
+  updatedAt    DateTime @updatedAt
+}

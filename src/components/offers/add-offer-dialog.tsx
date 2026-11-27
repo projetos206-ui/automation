@@ -1,0 +1,337 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Copy, ImageOff, Loader2, Sparkles } from "lucide-react";
+import type { BookmarkletPrefill } from "@/lib/bookmarklet";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { useCategories } from "@/hooks/use-api";
+import { apiFetch } from "@/lib/fetcher";
+import type { OfferDTO } from "@/lib/types";
+import { formatBRL } from "@/lib/utils";
+
+type Form = {
+  categoryId: string;
+  affiliateLink: string;
+  title: string;
+  price: string;
+  originalPrice: string;
+  imageUrl: string;
+  productUrl: string;
+  generateText: boolean;
+  aiText: string;
+};
+
+const empty = (categoryId = ""): Form => ({
+  categoryId,
+  affiliateLink: "",
+  title: "",
+  price: "",
+  originalPrice: "",
+  imageUrl: "",
+  productUrl: "",
+  generateText: true,
+  aiText: "",
+});
+
+const CUSTOM_LINK_URL = "https://affiliate.shopee.com.br/offer/custom_link";
+
+/** "49.9" (JSON-LD) → "49,90"; valores já em formato BR ficam como estão. */
+function toBRInput(v?: string) {
+  if (!v) return "";
+  return /^\d+(\.\d+)?$/.test(v) ? Number(v).toFixed(2).replace(".", ",") : v;
+}
+
+/** Aceita "1.299,90", "1299,90" ou "1299.90". */
+function parseBRL(value: string): number | undefined {
+  const v = value.trim().replace(/[R$\s]/g, "");
+  if (!v) return undefined;
+  const normalized = v.includes(",") ? v.replace(/\./g, "").replace(",", ".") : v;
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+export function AddOfferDialog({
+  open,
+  onOpenChange,
+  prefill,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  prefill?: BookmarkletPrefill | null;
+}) {
+  const categories = useCategories();
+  const qc = useQueryClient();
+  const [form, setForm] = useState<Form>(empty());
+  const [imgError, setImgError] = useState(false);
+  const [addAnother, setAddAnother] = useState(false);
+
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  const price = parseBRL(form.price);
+  const originalPrice = parseBRL(form.originalPrice);
+  const discount =
+    price && originalPrice && originalPrice > price ? Math.round((1 - price / originalPrice) * 100) : null;
+
+  const create = useMutation({
+    mutationFn: () =>
+      apiFetch<{ offer: OfferDTO; usedFallback: boolean }>("/api/offers", {
+        method: "POST",
+        json: {
+          categoryId: form.categoryId,
+          affiliateLink: form.affiliateLink,
+          title: form.title,
+          price,
+          originalPrice,
+          imageUrl: form.imageUrl,
+          productUrl: form.productUrl || undefined,
+          generateText: form.generateText,
+          aiText: form.generateText ? undefined : form.aiText,
+        },
+      }),
+    onSuccess: ({ usedFallback }) => {
+      qc.invalidateQueries({ queryKey: ["offers"] });
+      qc.invalidateQueries({ queryKey: ["stats"] });
+      qc.invalidateQueries({ queryKey: ["categories"] });
+      if (usedFallback) toast.warning("Oferta salva com texto padrão (Gemini indisponível). Você pode regenerar depois.");
+      else toast.success("Oferta adicionada aos pendentes");
+      if (addAnother) {
+        setForm(empty(form.categoryId));
+        setImgError(false);
+      } else {
+        onOpenChange(false);
+      }
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Limpa o formulário a cada abertura (mantendo a última categoria) e aplica os dados do favorito.
+  useEffect(() => {
+    if (!open) return;
+    setForm((f) => ({
+      ...empty(f.categoryId || categories.data?.[0]?.id),
+      ...(prefill && {
+        title: prefill.title ?? "",
+        price: toBRInput(prefill.price),
+        originalPrice: toBRInput(prefill.originalPrice),
+        imageUrl: prefill.imageUrl ?? "",
+        productUrl: prefill.productUrl ?? "",
+      }),
+    }));
+    setImgError(false);
+  }, [open, categories.data, prefill]);
+
+  async function copyProductUrl() {
+    try {
+      await navigator.clipboard.writeText(form.productUrl);
+      toast.success("URL do produto copiada");
+    } catch {
+      toast.error("Não foi possível copiar");
+    }
+  }
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (price === undefined || Number.isNaN(price)) return toast.error("Preço inválido");
+    if (Number.isNaN(originalPrice)) return toast.error("Preço original inválido");
+    create.mutate();
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl">
+        <form onSubmit={submit} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>Adicionar oferta manual</DialogTitle>
+            <DialogDescription>
+              Gere o link no Portal de Afiliados (&quot;Link personalizado&quot;) e copie os dados do produto na Shopee.
+            </DialogDescription>
+          </DialogHeader>
+
+          {form.productUrl && (
+            <div className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm">
+              <p className="font-medium">Dados trazidos da Shopee. Falta só o link de afiliado:</p>
+              <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
+                <li>A URL do produto já foi copiada.</li>
+                <li>
+                  Abra o{" "}
+                  <a href={CUSTOM_LINK_URL} target="_blank" rel="noopener noreferrer" className="text-primary underline">
+                    Link personalizado
+                  </a>{" "}
+                  do portal, cole a URL e gere o link.
+                </li>
+                <li>Cole o link curto no campo &quot;Link de afiliado&quot; abaixo e confira os preços.</li>
+              </ol>
+              <Button type="button" size="sm" variant="outline" onClick={copyProductUrl}>
+                <Copy /> Copiar URL do produto de novo
+              </Button>
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-[1fr_160px]">
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label>Categoria</Label>
+                <Select value={form.categoryId} onValueChange={(v) => set("categoryId", v)}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Selecione" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categories.data?.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="link">Link de afiliado</Label>
+                <Input
+                  id="link"
+                  required
+                  autoFocus={!!form.productUrl}
+                  type="url"
+                  placeholder="https://s.shopee.com.br/..."
+                  value={form.affiliateLink}
+                  onChange={(e) => set("affiliateLink", e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="title">Título do produto</Label>
+                <Input
+                  id="title"
+                  required
+                  maxLength={300}
+                  placeholder="Fone de Ouvido Bluetooth TWS..."
+                  value={form.title}
+                  onChange={(e) => set("title", e.target.value)}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="price">Preço atual (R$)</Label>
+                  <Input
+                    id="price"
+                    required
+                    inputMode="decimal"
+                    placeholder="49,90"
+                    value={form.price}
+                    onChange={(e) => set("price", e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="originalPrice">Preço original (opcional)</Label>
+                  <Input
+                    id="originalPrice"
+                    inputMode="decimal"
+                    placeholder="99,90"
+                    value={form.originalPrice}
+                    onChange={(e) => set("originalPrice", e.target.value)}
+                  />
+                </div>
+              </div>
+              {discount !== null && (
+                <p className="text-sm">
+                  Desconto calculado: <span className="font-semibold text-primary">{discount}% OFF</span> (
+                  {formatBRL(price)} em vez de {formatBRL(originalPrice)})
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Imagem</Label>
+              <div className="flex aspect-square items-center justify-center overflow-hidden rounded-md border bg-muted">
+                {form.imageUrl && !imgError ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={form.imageUrl}
+                    alt="Prévia"
+                    className="h-full w-full object-cover"
+                    onError={() => setImgError(true)}
+                  />
+                ) : (
+                  <ImageOff className="h-8 w-8 text-muted-foreground" />
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="imageUrl">URL da imagem</Label>
+            <Input
+              id="imageUrl"
+              required
+              type="url"
+              placeholder="https://down-br.img.susercontent.com/file/..."
+              value={form.imageUrl}
+              onChange={(e) => {
+                set("imageUrl", e.target.value);
+                setImgError(false);
+              }}
+            />
+            <p className="text-xs text-muted-foreground">
+              Na página do produto, clique com o botão direito na foto e escolha &quot;Copiar endereço da imagem&quot;.
+            </p>
+          </div>
+
+          <div className="space-y-2 rounded-md border p-3">
+            <div className="flex items-center gap-3">
+              <Switch id="gen" checked={form.generateText} onCheckedChange={(v) => set("generateText", v)} />
+              <Label htmlFor="gen" className="flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-primary" /> Gerar texto com IA (Gemini)
+              </Label>
+            </div>
+            {!form.generateText && (
+              <Textarea
+                rows={6}
+                maxLength={1000}
+                placeholder="Escreva o texto da divulgação, com o link..."
+                value={form.aiText}
+                onChange={(e) => set("aiText", e.target.value)}
+              />
+            )}
+            {form.generateText && (
+              <p className="text-xs text-muted-foreground">
+                Sem a chave do Gemini, a oferta é salva com um texto padrão que você pode editar ou regenerar depois.
+              </p>
+            )}
+          </div>
+
+          <DialogFooter className="items-center sm:justify-between">
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              <input type="checkbox" checked={addAnother} onChange={(e) => setAddAnother(e.target.checked)} />
+              Adicionar outra depois de salvar
+            </label>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={create.isPending || !form.categoryId}>
+                {create.isPending && <Loader2 className="animate-spin" />}
+                Salvar oferta
+              </Button>
+            </div>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
