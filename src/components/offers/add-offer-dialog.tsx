@@ -158,26 +158,23 @@ export function AddOfferDialog({
           <DialogHeader>
             <DialogTitle>Adicionar oferta manual</DialogTitle>
             <DialogDescription>
-              Gere o link no Portal de Afiliados (&quot;Link personalizado&quot;) e copie os dados do produto na Shopee.
+              Cole o link do produto na Shopee: o link de afiliado é gerado automaticamente pela API ao salvar.
             </DialogDescription>
           </DialogHeader>
 
           {form.productUrl && (
             <div className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm">
-              <p className="font-medium">Dados trazidos da Shopee. Falta só o link de afiliado:</p>
-              <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-                <li>A URL do produto já foi copiada.</li>
-                <li>
-                  Abra o{" "}
-                  <a href={CUSTOM_LINK_URL} target="_blank" rel="noopener noreferrer" className="text-primary underline">
-                    Link personalizado
-                  </a>{" "}
-                  do portal, cole a URL e gere o link.
-                </li>
-                <li>Cole o link curto no campo &quot;Link de afiliado&quot; abaixo e confira os preços.</li>
-              </ol>
+              <p className="font-medium">Dados trazidos da Shopee.</p>
+              <p className="text-muted-foreground">
+                Confira título e preços e salve: o link de afiliado será gerado automaticamente. Se a API falhar, gere
+                no{" "}
+                <a href={CUSTOM_LINK_URL} target="_blank" rel="noopener noreferrer" className="text-primary underline">
+                  Link personalizado
+                </a>{" "}
+                do portal e cole abaixo.
+              </p>
               <Button type="button" size="sm" variant="outline" onClick={copyProductUrl}>
-                <Copy /> Copiar URL do produto de novo
+                <Copy /> Copiar URL do produto
               </Button>
             </div>
           )}
@@ -201,16 +198,20 @@ export function AddOfferDialog({
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="link">Link de afiliado</Label>
+                <Label htmlFor="link">
+                  {form.productUrl ? "Link de afiliado (opcional)" : "Link do produto ou de afiliado"}
+                </Label>
                 <Input
                   id="link"
-                  required
-                  autoFocus={!!form.productUrl}
+                  required={!form.productUrl}
                   type="url"
-                  placeholder="https://s.shopee.com.br/..."
+                  placeholder={form.productUrl ? "Gerado automaticamente" : "https://shopee.com.br/... ou https://s.shopee.com.br/..."}
                   value={form.affiliateLink}
                   onChange={(e) => set("affiliateLink", e.target.value)}
                 />
+                <p className="text-xs text-muted-foreground">
+                  Link normal do produto é convertido em link de afiliado (s.shopee.com.br) ao salvar.
+                </p>
               </div>
 
               <div className="space-y-1.5">

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, PackageSearch, Plus, RefreshCw } from "lucide-react";
+import { Loader2, PackageSearch, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { AddOfferDialog } from "@/components/offers/add-offer-dialog";
 import { OfferCard } from "@/components/offers/offer-card";
@@ -61,13 +61,77 @@ export default function OfertasPage() {
   const offers = useOffers(filters);
   const qc = useQueryClient();
 
+  const fallbackCount = useQuery({
+    queryKey: ["offers", "fallback-count"],
+    queryFn: () => apiFetch<{ count: number }>("/api/offers/regenerate-fallback"),
+  });
+
+  // Reescreve com o Gemini os textos padrão, em rodadas (cada uma cabe no limite da Vercel).
+  const redoTexts = useMutation({
+    mutationFn: async () => {
+      let updated = 0;
+      let error: string | null = null;
+      const toastId = toast.loading("Reescrevendo textos com o Gemini…");
+      try {
+        for (let round = 0; round < 15; round++) {
+          const r = await apiFetch<{ updated: number; remaining: number; error: string | null }>(
+            "/api/offers/regenerate-fallback",
+            { method: "POST" },
+          );
+          updated += r.updated;
+          error = r.error;
+          qc.invalidateQueries({ queryKey: ["offers"] });
+          if (!r.remaining || !r.updated) break;
+          toast.loading(`${updated} texto(s) reescrito(s) · faltam ${r.remaining}…`, { id: toastId });
+        }
+      } finally {
+        toast.dismiss(toastId);
+      }
+      return { updated, error };
+    },
+    onSuccess: ({ updated, error }) => {
+      if (error) toast.warning(`${updated} texto(s) reescrito(s). Gemini parou: ${error}`, { duration: 10_000 });
+      else toast.success(`${updated} texto(s) reescrito(s) com o Gemini`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Cada chamada trabalha ~45 s (limite da Vercel); repete em rodadas até cobrir todas as regras.
   const runNow = useMutation({
-    mutationFn: () => apiFetch<FetchRunSummary>("/api/rules/run", { method: "POST", json: {} }),
-    onSuccess: (s) => {
-      qc.invalidateQueries({ queryKey: ["offers"] });
-      qc.invalidateQueries({ queryKey: ["stats"] });
-      if (s.errors.length) toast.warning(`${s.created} nova(s) oferta(s). Erros: ${s.errors.map((e) => e.message).join("; ")}`);
-      else toast.success(`${s.created} nova(s) oferta(s) de ${s.found} encontrada(s)`);
+    mutationFn: async () => {
+      const MAX_ROUNDS = 20;
+      const total = { created: 0, found: 0, processed: 0, errors: [] as FetchRunSummary["errors"] };
+      const toastId = toast.loading("Buscando ofertas na Shopee…");
+      try {
+        for (let round = 1; round <= MAX_ROUNDS; round++) {
+          const s = await apiFetch<FetchRunSummary>("/api/rules/run", { method: "POST", json: {} });
+          total.created += s.created;
+          total.found += s.found;
+          total.processed += s.rulesProcessed;
+          total.errors.push(...s.errors);
+          qc.invalidateQueries({ queryKey: ["offers"] });
+          qc.invalidateQueries({ queryKey: ["stats"] });
+          if (!s.rulesRemaining) break;
+          // Sem progresso nesta rodada: para em vez de repetir para sempre.
+          if (!s.rulesProcessed && !s.created) break;
+          toast.loading(
+            `Rodada ${round}: ${total.created} oferta(s) nova(s) · faltam ${s.rulesRemaining} regra(s)…`,
+            { id: toastId },
+          );
+        }
+      } finally {
+        toast.dismiss(toastId);
+      }
+      return total;
+    },
+    onSuccess: (t) => {
+      const msg = `${t.created} nova(s) oferta(s) · ${t.processed} regra(s) concluída(s)`;
+      if (t.errors.length) {
+        const uniq = Array.from(new Set(t.errors.map((e) => e.message)));
+        toast.warning(`${msg}. ${t.errors.length} regra(s) com erro: ${uniq.slice(0, 2).join("; ")}`, {
+          duration: 10_000,
+        });
+      } else toast.success(msg);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -80,6 +144,12 @@ export default function OfertasPage() {
   return (
     <div>
       <PageHeader title="Ofertas" description="Copie o texto, baixe a imagem, publique e marque como publicado.">
+        {!!fallbackCount.data?.count && (
+          <Button variant="outline" onClick={() => redoTexts.mutate()} disabled={redoTexts.isPending}>
+            {redoTexts.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />}
+            Refazer {fallbackCount.data.count} texto(s) padrão
+          </Button>
+        )}
         <Button variant="outline" onClick={() => runNow.mutate()} disabled={runNow.isPending}>
           {runNow.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
           Buscar agora

@@ -3,6 +3,8 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { formatBRL } from "@/lib/utils";
 
 export const MAX_TEXT_LENGTH = 500;
+/** Início do texto padrão usado quando o Gemini falha (permite achar e refazer depois). */
+export const FALLBACK_MARKER = "🔥 *OFERTA RELÂMPAGO!*";
 const LINK_TOKEN = "{{LINK}}";
 
 export type OfferTextInput = {
@@ -77,7 +79,7 @@ function finalize(raw: string, link: string) {
 /** Texto padrão usado quando o Gemini falha, para a oferta não ficar sem texto. */
 export function fallbackOfferText(offer: OfferTextInput) {
   const parts = [
-    `🔥 *OFERTA RELÂMPAGO!*`,
+    FALLBACK_MARKER,
     ``,
     `🛍️ ${offer.title}`,
     ``,

@@ -1,6 +1,43 @@
 import "server-only";
+import { generateShortLink } from "@/services/shopeeClient";
 
 const SHOPEE_LINK_HOST = /(^|\.)(shopee\.com\.br|shopee\.com|shope\.ee)$/i;
+/** Links curtos de afiliado: só eles carregam a identificação da afiliada. */
+const AFFILIATE_HOST = /^(s\.shopee\.com\.br|shope\.ee)$/i;
+
+export function isAffiliateLink(url: string) {
+  try {
+    return AFFILIATE_HOST.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export class AffiliateLinkError extends Error {}
+
+/**
+ * Garante um link de afiliado. Se vier um link curto de afiliado, usa como está;
+ * se vier o link normal do produto, gera o link curto pela Open API.
+ */
+export async function ensureAffiliateLink(input: { affiliateLink?: string; productUrl?: string }) {
+  if (input.affiliateLink && isAffiliateLink(input.affiliateLink)) return input.affiliateLink;
+
+  const origin = input.affiliateLink || input.productUrl;
+  const parsed = origin ? parseShopeeProductUrl(origin) : null;
+  if (!origin || !parsed) {
+    throw new AffiliateLinkError(
+      "Informe o link do produto na Shopee (shopee.com.br/...) ou um link de afiliado (s.shopee.com.br/...).",
+    );
+  }
+  try {
+    return await generateShortLink(parsed.itemId, { shopId: parsed.shopId, originUrl: origin });
+  } catch (err) {
+    throw new AffiliateLinkError(
+      `Não foi possível gerar o link de afiliado automaticamente (${err instanceof Error ? err.message : "erro"}). ` +
+        "Tente de novo ou gere no portal (Link personalizado) e cole aqui.",
+    );
+  }
+}
 
 /** Extrai shopId/itemId de URLs de produto: ".../Nome-i.{shop}.{item}" ou "/product/{shop}/{item}". */
 export function parseShopeeProductUrl(url: string): { shopId: string; itemId: string } | null {

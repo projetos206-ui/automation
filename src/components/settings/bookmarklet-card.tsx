@@ -63,11 +63,10 @@ export function BookmarkletCard() {
             botão laranja para ela.
           </li>
           <li>Abra um produto na Shopee (shopee.com.br) e clique no favorito.</li>
+          <li>O app abre numa nova aba com o formulário preenchido.</li>
           <li>
-            O app abre numa nova aba com o formulário preenchido, e a URL do produto fica copiada para você gerar o link
-            de afiliado no portal.
+            Confira os preços e salve. O link de afiliado é gerado pela API da Shopee e o Gemini escreve o texto.
           </li>
-          <li>Cole o link de afiliado, confira os preços e salve. O Gemini escreve o texto.</li>
         </ol>
 
         <div className="rounded-md border bg-muted/50 p-3 text-muted-foreground">

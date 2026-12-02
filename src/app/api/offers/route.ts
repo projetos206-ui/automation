@@ -6,14 +6,20 @@ import { HttpError, handleApiError, readJson, requireSession } from "@/lib/api";
 import { offerCreateSchema, offersQuerySchema } from "@/lib/validations";
 import { offerCategorySelect, serializeOffer } from "@/lib/serializers";
 import { generateOfferTextSafe } from "@/services/geminiService";
-import { parseShopeeProductUrl, resolveShopeeItemId } from "@/services/shopeeLink";
+import {
+  AffiliateLinkError,
+  ensureAffiliateLink,
+  parseShopeeProductUrl,
+  resolveShopeeItemId,
+} from "@/services/shopeeLink";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
- * POST /api/offers — cadastro manual (sem a Open API).
- * Body: { categoryId, affiliateLink, title, price, originalPrice?, imageUrl, generateText, aiText? }
+ * POST /api/offers — cadastro manual / pelo favorito.
+ * Body: { categoryId, affiliateLink?, productUrl?, title, price, originalPrice?, imageUrl, generateText, aiText? }
+ * Se `affiliateLink` não for um link curto de afiliado, ele é gerado pela Open API.
  */
 export async function POST(req: Request) {
   try {
@@ -23,13 +29,22 @@ export async function POST(req: Request) {
     const category = await prisma.category.findUnique({ where: { id: input.categoryId }, select: { name: true } });
     if (!category) throw new HttpError(400, "Categoria não encontrada");
 
-    // Usa o itemId real quando der para descobrir (evita duplicar quando a API for liberada).
+    // Usa o itemId real quando der para descobrir (evita duplicar com o cron).
     const itemId =
       (input.productUrl && parseShopeeProductUrl(input.productUrl)?.itemId) ||
-      (await resolveShopeeItemId(input.affiliateLink));
+      (input.affiliateLink && parseShopeeProductUrl(input.affiliateLink)?.itemId) ||
+      (input.affiliateLink ? await resolveShopeeItemId(input.affiliateLink) : null);
     if (itemId) {
       const dup = await prisma.offer.findUnique({ where: { shopeeItemId: itemId }, select: { status: true } });
       if (dup) throw new HttpError(409, `Este produto já está cadastrado (status: ${dup.status.toLowerCase()})`);
+    }
+
+    let affiliateLink: string;
+    try {
+      affiliateLink = await ensureAffiliateLink({ affiliateLink: input.affiliateLink, productUrl: input.productUrl });
+    } catch (err) {
+      if (err instanceof AffiliateLinkError) throw new HttpError(400, err.message);
+      throw err;
     }
 
     const discountPercent = input.originalPrice
@@ -41,7 +56,7 @@ export async function POST(req: Request) {
       price: input.price,
       originalPrice: input.originalPrice ?? null,
       discountPercent,
-      affiliateLink: input.affiliateLink,
+      affiliateLink,
       categoryName: category.name,
     };
     const { text, usedFallback } = input.generateText
@@ -57,7 +72,7 @@ export async function POST(req: Request) {
         originalPrice: input.originalPrice ?? null,
         discountPercent,
         imageUrl: input.imageUrl,
-        affiliateLink: input.affiliateLink,
+        affiliateLink,
         aiText: text,
         status: "PENDING",
       },

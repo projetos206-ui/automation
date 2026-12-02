@@ -6,6 +6,10 @@ import { generateShortLink, searchOffers, type ShopeeProduct } from "@/services/
 import { generateOfferTextSafe } from "@/services/geminiService";
 
 const CONCURRENCY = 3;
+/** Tempo padrão por execução: fica abaixo do limite de 60 s da Vercel (Hobby). */
+export const DEFAULT_BUDGET_MS = 45_000;
+/** Margem para não começar um produto que não dá tempo de terminar (link + texto). */
+const PER_ITEM_RESERVE_MS = 8_000;
 
 async function mapWithConcurrency<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
   const queue = [...items];
@@ -18,29 +22,52 @@ async function mapWithConcurrency<T>(items: T[], limit: number, fn: (item: T) =>
   await Promise.all(workers);
 }
 
-async function resolveAffiliateLink(p: ShopeeProduct) {
+/**
+ * A busca já devolve `offerLink`, o link de afiliado do produto; usá-lo evita uma
+ * chamada extra à API (que é instável). Só gera um link curto se ele vier vazio.
+ */
+async function resolveAffiliateLink(p: ShopeeProduct): Promise<string | null> {
+  if (p.offerLink) return p.offerLink;
   try {
     return await generateShortLink(p.itemId, { shopId: p.shopId, originUrl: p.productLink });
   } catch (err) {
-    // offerLink já é um link de afiliado válido; usamos como fallback.
-    console.warn(`[cron] short link falhou para ${p.itemId}:`, err instanceof Error ? err.message : err);
-    return p.offerLink;
+    console.warn(`[fetch] short link falhou para ${p.itemId}:`, err instanceof Error ? err.message : err);
+    return null;
   }
 }
 
 /**
  * Busca ofertas para as regras ativas (ou uma regra específica), gera texto
  * com IA e salva como PENDING. Itens já existentes (shopeeItemId) são ignorados.
+ *
+ * Trabalha dentro de um orçamento de tempo: começa pelas regras que rodaram há
+ * mais tempo e para antes do limite. Uma regra só recebe `lastRunAt` quando
+ * termina por completo, então a próxima execução continua de onde parou.
  */
-export async function runFetchOffers(opts: { ruleId?: string } = {}): Promise<FetchRunSummary> {
+export async function runFetchOffers(opts: { ruleId?: string; budgetMs?: number } = {}): Promise<FetchRunSummary> {
+  const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
+  const timeLeft = () => deadline - Date.now();
+
   const rules = await prisma.searchRule.findMany({
     where: opts.ruleId ? { id: opts.ruleId } : { isActive: true },
     include: { category: { select: { name: true } } },
+    orderBy: [{ lastRunAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }],
   });
 
-  const summary: FetchRunSummary = { rulesProcessed: 0, found: 0, created: 0, skipped: 0, errors: [] };
+  const summary: FetchRunSummary = {
+    rulesProcessed: 0,
+    rulesRemaining: 0,
+    found: 0,
+    created: 0,
+    skipped: 0,
+    errors: [],
+  };
 
   for (const rule of rules) {
+    if (timeLeft() < PER_ITEM_RESERVE_MS * 2) {
+      summary.rulesRemaining++;
+      continue;
+    }
     try {
       const products = await searchOffers(rule.keyword, {
         maxResults: rule.maxResults,
@@ -57,8 +84,17 @@ export async function runFetchOffers(opts: { ruleId?: string } = {}): Promise<Fe
       const fresh = products.filter((p) => !existingIds.has(p.itemId));
       summary.skipped += products.length - fresh.length;
 
+      let complete = true;
       await mapWithConcurrency(fresh, CONCURRENCY, async (p) => {
+        if (timeLeft() < PER_ITEM_RESERVE_MS) {
+          complete = false; // fica para a próxima execução
+          return;
+        }
         const affiliateLink = await resolveAffiliateLink(p);
+        if (!affiliateLink) {
+          complete = false; // sem link de afiliado não dá para publicar; tenta na próxima rodada
+          return;
+        }
         const { text } = await generateOfferTextSafe({
           title: p.productName,
           price: p.price,
@@ -90,8 +126,12 @@ export async function runFetchOffers(opts: { ruleId?: string } = {}): Promise<Fe
         }
       });
 
-      await prisma.searchRule.update({ where: { id: rule.id }, data: { lastRunAt: new Date() } });
-      summary.rulesProcessed++;
+      if (complete) {
+        await prisma.searchRule.update({ where: { id: rule.id }, data: { lastRunAt: new Date() } });
+        summary.rulesProcessed++;
+      } else {
+        summary.rulesRemaining++;
+      }
     } catch (err) {
       summary.errors.push({
         ruleId: rule.id,

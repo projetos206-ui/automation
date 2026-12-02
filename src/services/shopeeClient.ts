@@ -65,8 +65,42 @@ export function buildAuthHeader(creds: ShopeeCredentials, payload: string, times
   return `SHA256 Credential=${creds.appId}, Timestamp=${timestamp}, Signature=${signature}`;
 }
 
+export class ShopeeTransientError extends ShopeeApiError {}
+
+/** Códigos/HTTP em que vale tentar de novo: "System Error" intermitente, limite de taxa, falhas do servidor. */
+const RETRYABLE_CODES = new Set([10000, 10030, 10031]);
+// A API de afiliados devolve "System Error" (10000) de forma intermitente em ~metade das
+// chamadas, independentemente da consulta; por isso várias tentativas com espera crescente.
+const MAX_ATTEMPTS = 5;
+const MIN_INTERVAL_MS = 350; // espaçamento mínimo entre pedidos à Shopee (por instância)
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let nextSlot = 0;
+/** Fila simples: garante um intervalo mínimo entre o início de dois pedidos. */
+async function throttle() {
+  const now = Date.now();
+  const wait = Math.max(0, nextSlot - now);
+  nextSlot = Math.max(now, nextSlot) + MIN_INTERVAL_MS;
+  if (wait) await sleep(wait);
+}
+
 async function graphql<T>(query: string, variables: Record<string, unknown>, creds?: ShopeeCredentials): Promise<T> {
   const credentials = creds ?? (await getShopeeCredentials());
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await graphqlOnce<T>(query, variables, credentials);
+    } catch (err) {
+      if (!(err instanceof ShopeeTransientError) || attempt >= MAX_ATTEMPTS) throw err;
+      // 0,7s, 1,4s, 2,8s, 4s + variação aleatória
+      await sleep(Math.min(700 * 2 ** (attempt - 1), 4000) + Math.random() * 400);
+    }
+  }
+}
+
+async function graphqlOnce<T>(query: string, variables: Record<string, unknown>, credentials: ShopeeCredentials): Promise<T> {
+  await throttle();
+  // Assina na hora do envio: o timestamp precisa ser recente a cada tentativa.
   const payload = JSON.stringify({ query, variables });
 
   const res = await fetch(process.env.SHOPEE_API_URL || DEFAULT_API_URL, {
@@ -85,11 +119,16 @@ async function graphql<T>(query: string, variables: Record<string, unknown>, cre
   try {
     json = JSON.parse(text);
   } catch {
+    if (res.status === 429 || res.status >= 500) throw new ShopeeTransientError(`Shopee indisponível (HTTP ${res.status})`);
     throw new ShopeeApiError(`Resposta inválida da Shopee (HTTP ${res.status})`);
   }
   if (!res.ok || json.errors?.length) {
     const err = json.errors?.[0];
     const msg = err?.extensions?.message || err?.message || `HTTP ${res.status}`;
+    const code = err?.extensions?.code;
+    if (res.status === 429 || res.status >= 500 || (code !== undefined && RETRYABLE_CODES.has(code))) {
+      throw new ShopeeTransientError(`Shopee API: ${msg} (tente de novo em instantes)`);
+    }
     throw new ShopeeApiError(`Shopee API: ${msg}`);
   }
   if (!json.data) throw new ShopeeApiError("Shopee API retornou resposta vazia");
@@ -185,7 +224,7 @@ export async function searchOffers(keyword: string, options: SearchOptions = {})
 }
 
 const SHORT_LINK_MUTATION = /* GraphQL */ `
-  mutation ShortLink($originUrl: String!, $subIds: [String]) {
+  mutation ShortLink($originUrl: String!, $subIds: [String!]) {
     generateShortLink(input: { originUrl: $originUrl, subIds: $subIds }) {
       shortLink
     }

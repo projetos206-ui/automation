@@ -103,6 +103,8 @@ export default function RegrasPage() {
       qc.invalidateQueries({ queryKey: ["offers"] });
       qc.invalidateQueries({ queryKey: queryKeys.stats });
       if (s.errors.length) toast.error(s.errors[0].message);
+      else if (s.rulesRemaining)
+        toast.info(`${s.created} nova(s) oferta(s). Faltou tempo para o resto: clique ▶ de novo para continuar.`);
       else toast.success(`${s.created} nova(s) oferta(s) · ${s.skipped} já existente(s)`);
     },
     onError: (e: Error) => toast.error(e.message),

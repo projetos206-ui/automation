@@ -55,6 +55,8 @@ export type StatsDTO = {
 
 export type FetchRunSummary = {
   rulesProcessed: number;
+  /** Regras que ficaram para a próxima rodada por falta de tempo. */
+  rulesRemaining: number;
   found: number;
   created: number;
   skipped: number;

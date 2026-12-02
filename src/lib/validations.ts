@@ -56,7 +56,8 @@ const httpsUrl = z
 export const offerCreateSchema = z
   .object({
     categoryId: z.string().min(1, "Escolha uma categoria"),
-    affiliateLink: httpsUrl,
+    /** Link de afiliado (s.shopee.com.br) ou link normal do produto; vazio = gera a partir de productUrl. */
+    affiliateLink: z.preprocess((v) => (v === "" ? undefined : v), httpsUrl.optional()),
     title: z.string().trim().min(3, "Título obrigatório").max(300),
     price: z.coerce.number().positive("Preço deve ser maior que zero").max(1_000_000),
     originalPrice: z.preprocess(
@@ -78,6 +79,10 @@ export const offerCreateSchema = z
   .refine((d) => d.originalPrice === undefined || d.originalPrice > d.price, {
     message: "O preço original deve ser maior que o preço atual",
     path: ["originalPrice"],
+  })
+  .refine((d) => !!d.affiliateLink || !!d.productUrl, {
+    message: "Cole o link do produto ou o link de afiliado",
+    path: ["affiliateLink"],
   })
   .refine((d) => d.generateText || !!d.aiText, {
     message: "Escreva o texto ou marque para gerar com IA",
