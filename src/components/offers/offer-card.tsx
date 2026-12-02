@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Check,
@@ -67,18 +67,16 @@ async function toPng(blob: Blob): Promise<Blob> {
 }
 
 /**
- * Copia texto E imagem de uma vez. Ao colar, cada app pega o que entende:
- * no WhatsApp Web a imagem vai como anexo e o texto como legenda (quando suportado).
+ * Copia só a imagem (PNG). Texto junto no mesmo item não adianta: o WhatsApp cola um formato só
+ * e escolhe a imagem — o texto vai no 2º passo (legenda).
  */
-async function copyTextAndImage(offer: OfferDTO, text: string) {
+async function copyImage(offer: OfferDTO) {
   if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
     throw new Error("Este navegador não copia imagens. Use Chrome ou Edge atualizados.");
   }
   // Promessa direto no ClipboardItem: mantém o "clique do usuário" válido enquanto a imagem carrega.
   const png = fetchImageBlob(offer).then(toPng);
-  await navigator.clipboard.write([
-    new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "image/png": png }),
-  ]);
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
 
 /** Compartilhamento nativo (celular / Windows): envia imagem + texto juntos para o WhatsApp. */
@@ -116,6 +114,11 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
   const text = offer.aiText ?? "";
 
   const [copyingBoth, setCopyingBoth] = useState(false);
+  const [captionPending, setCaptionPending] = useState(false);
+  const captionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (captionTimer.current) clearTimeout(captionTimer.current);
+  }, []);
   const [canShare, setCanShare] = useState(false);
   useEffect(() => setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function"), []);
   const timeLeft = offer.expiresAt ? formatTimeLeft(offer.expiresAt) : null;
@@ -127,13 +130,31 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
     setTimeout(() => setCopied(false), 2000);
   }
 
+  async function copyCaption() {
+    if (captionTimer.current) clearTimeout(captionTimer.current);
+    setCaptionPending(false);
+    await copyToClipboard(text);
+    setCopied(true);
+    toast.success("Legenda copiada! Cole (Ctrl+V) no campo de legenda da imagem e envie.");
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  /**
+   * A área de transferência guarda um item só: ao colar, o WhatsApp pega a imagem e ignora o texto.
+   * Por isso é em 2 passos: 1) copia a imagem e cola na conversa; 2) copia o texto e cola na legenda.
+   */
   async function handleCopyBoth() {
+    if (captionPending) return copyCaption();
     setCopyingBoth(true);
     try {
-      await copyTextAndImage(offer, text);
-      setCopied(true);
-      toast.success("Texto e imagem copiados! Cole com Ctrl+V na conversa.");
-      setTimeout(() => setCopied(false), 2000);
+      await copyImage(offer);
+      setCaptionPending(true);
+      captionTimer.current = setTimeout(() => setCaptionPending(false), 3 * 60_000);
+      toast.success("1/2 Imagem copiada! Cole (Ctrl+V) na conversa do WhatsApp.", {
+        description: "Depois clique em “Copiar legenda” e cole no campo de legenda.",
+        duration: 15_000,
+        action: { label: "Copiar legenda", onClick: () => void copyCaption() },
+      });
     } catch (e) {
       // Sem suporte a imagem: ao menos o texto vai copiado.
       await copyToClipboard(text);
@@ -286,14 +307,22 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
 
         <div className="mt-auto space-y-2">
           <Button
-            variant="secondary"
+            variant={captionPending ? "default" : "secondary"}
             size="sm"
             className="w-full"
             onClick={handleCopyBoth}
             disabled={!text || copyingBoth}
           >
-            {copyingBoth ? <Loader2 className="animate-spin" /> : copied ? <Check /> : <ImagePlus />}
-            {copied ? "Copiado" : "Copiar texto + imagem"}
+            {copyingBoth ? (
+              <Loader2 className="animate-spin" />
+            ) : copied ? (
+              <Check />
+            ) : captionPending ? (
+              <Copy />
+            ) : (
+              <ImagePlus />
+            )}
+            {copied ? "Copiado" : captionPending ? "2/2 Copiar legenda" : "Copiar imagem + legenda"}
           </Button>
           <div className={`grid gap-2 ${canShare ? "grid-cols-3" : "grid-cols-2"}`}>
             <Button variant="outline" size="sm" onClick={handleCopy} disabled={!text} title="Copiar só o texto">
