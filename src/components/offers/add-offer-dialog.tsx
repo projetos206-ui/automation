@@ -22,7 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCategories } from "@/hooks/use-api";
 import { apiFetch } from "@/lib/fetcher";
 import type { OfferDTO } from "@/lib/types";
-import { formatBRL } from "@/lib/utils";
+import { cn, formatBRL } from "@/lib/utils";
 
 type Form = {
   categoryId: string;
@@ -34,7 +34,24 @@ type Form = {
   productUrl: string;
   generateText: boolean;
   aiText: string;
+  /** "none" | horas ("6", "24", "72") | "custom" */
+  expiresMode: string;
+  expiresCustom: string;
 };
+
+const EXPIRY_OPTIONS = [
+  { value: "none", label: "Sem prazo" },
+  { value: "6", label: "6 horas" },
+  { value: "24", label: "24 horas" },
+  { value: "72", label: "3 dias" },
+  { value: "custom", label: "Data e hora" },
+];
+
+function computeExpiresAt(f: Form): string | undefined {
+  if (f.expiresMode === "none") return undefined;
+  if (f.expiresMode === "custom") return f.expiresCustom ? new Date(f.expiresCustom).toISOString() : undefined;
+  return new Date(Date.now() + Number(f.expiresMode) * 3600_000).toISOString();
+}
 
 const empty = (categoryId = ""): Form => ({
   categoryId,
@@ -46,6 +63,8 @@ const empty = (categoryId = ""): Form => ({
   productUrl: "",
   generateText: true,
   aiText: "",
+  expiresMode: "none",
+  expiresCustom: "",
 });
 
 const CUSTOM_LINK_URL = "https://affiliate.shopee.com.br/offer/custom_link";
@@ -99,6 +118,7 @@ export function AddOfferDialog({
           originalPrice,
           imageUrl: form.imageUrl,
           productUrl: form.productUrl || undefined,
+          expiresAt: computeExpiresAt(form),
           generateText: form.generateText,
           aiText: form.generateText ? undefined : form.aiText,
         },
@@ -290,6 +310,38 @@ export function AddOfferDialog({
             />
             <p className="text-xs text-muted-foreground">
               Na página do produto, clique com o botão direito na foto e escolha &quot;Copiar endereço da imagem&quot;.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Oferta termina em</Label>
+            <div className="flex flex-wrap gap-2">
+              {EXPIRY_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => set("expiresMode", o.value)}
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-sm transition-colors",
+                    form.expiresMode === o.value ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
+                  )}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            {form.expiresMode === "custom" && (
+              <Input
+                type="datetime-local"
+                required
+                value={form.expiresCustom}
+                onChange={(e) => set("expiresCustom", e.target.value)}
+                className="max-w-xs"
+              />
+            )}
+            <p className="text-xs text-muted-foreground">
+              Quando o prazo acabar, a oferta pendente é excluída sozinha. Com &quot;Sem prazo&quot;, o app verifica pela
+              API se o desconto continua.
             </p>
           </div>
 

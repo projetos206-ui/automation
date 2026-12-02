@@ -1,16 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   Check,
+  Clock,
   Copy,
   Download,
   ExternalLink,
+  ImagePlus,
   Loader2,
   Pencil,
   RotateCcw,
   Send,
+  Share2,
   Sparkles,
   Trash2,
   X,
@@ -23,7 +26,7 @@ import { CategoryBadge } from "@/components/offers/category-badge";
 import { PublishDialog } from "@/components/offers/publish-dialog";
 import { useRegenerateText, useUpdateOfferStatus, useUpdateOfferText } from "@/hooks/use-api";
 import type { OfferDTO } from "@/lib/types";
-import { formatBRL, formatDateTime } from "@/lib/utils";
+import { formatBRL, formatDateTime, formatTimeLeft } from "@/lib/utils";
 
 async function copyToClipboard(text: string) {
   try {
@@ -41,12 +44,54 @@ async function copyToClipboard(text: string) {
   }
 }
 
-async function downloadImage(offer: OfferDTO) {
-  // Passa pelo proxy da API (o CDN da Shopee não libera CORS para fetch/blob).
+/** Busca a imagem pelo proxy da API (o CDN da Shopee não libera CORS para fetch/blob). */
+async function fetchImageBlob(offer: OfferDTO) {
   const res = await fetch(`/api/offers/${offer.id}/image`);
   if (!res.ok) throw new Error("Falha ao baixar imagem");
-  const blob = await res.blob();
-  const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
+  return res.blob();
+}
+
+const extOf = (type: string) => (type.includes("png") ? "png" : type.includes("webp") ? "webp" : "jpg");
+
+/** A área de transferência só aceita imagem em PNG: converte JPG/WebP via canvas. */
+async function toPng(blob: Blob): Promise<Blob> {
+  if (blob.type === "image/png") return blob;
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Falha ao converter imagem"))), "image/png"),
+  );
+}
+
+/**
+ * Copia texto E imagem de uma vez. Ao colar, cada app pega o que entende:
+ * no WhatsApp Web a imagem vai como anexo e o texto como legenda (quando suportado).
+ */
+async function copyTextAndImage(offer: OfferDTO, text: string) {
+  if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
+    throw new Error("Este navegador não copia imagens. Use Chrome ou Edge atualizados.");
+  }
+  // Promessa direto no ClipboardItem: mantém o "clique do usuário" válido enquanto a imagem carrega.
+  const png = fetchImageBlob(offer).then(toPng);
+  await navigator.clipboard.write([
+    new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "image/png": png }),
+  ]);
+}
+
+/** Compartilhamento nativo (celular / Windows): envia imagem + texto juntos para o WhatsApp. */
+async function shareOffer(offer: OfferDTO, text: string) {
+  const blob = await fetchImageBlob(offer);
+  const file = new File([blob], `oferta-${offer.shopeeItemId}.${extOf(blob.type)}`, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], text });
+  else await navigator.share({ text });
+}
+
+async function downloadImage(offer: OfferDTO) {
+  const blob = await fetchImageBlob(offer);
+  const ext = extOf(blob.type);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -70,11 +115,41 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
 
   const text = offer.aiText ?? "";
 
+  const [copyingBoth, setCopyingBoth] = useState(false);
+  const [canShare, setCanShare] = useState(false);
+  useEffect(() => setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function"), []);
+  const timeLeft = offer.expiresAt ? formatTimeLeft(offer.expiresAt) : null;
+
   async function handleCopy() {
     await copyToClipboard(text);
     setCopied(true);
     toast.success("Texto copiado!");
     setTimeout(() => setCopied(false), 2000);
+  }
+
+  async function handleCopyBoth() {
+    setCopyingBoth(true);
+    try {
+      await copyTextAndImage(offer, text);
+      setCopied(true);
+      toast.success("Texto e imagem copiados! Cole com Ctrl+V na conversa.");
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      // Sem suporte a imagem: ao menos o texto vai copiado.
+      await copyToClipboard(text);
+      toast.warning(`${e instanceof Error ? e.message : "Não foi possível copiar a imagem"} Só o texto foi copiado.`);
+    } finally {
+      setCopyingBoth(false);
+    }
+  }
+
+  async function handleShare() {
+    try {
+      await shareOffer(offer, text);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return; // usuária fechou o menu
+      toast.error(e instanceof Error ? e.message : "Não foi possível compartilhar");
+    }
   }
 
   async function handleDownload() {
@@ -146,6 +221,18 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
             )}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">Encontrada em {formatDateTime(offer.createdAt)}</p>
+          {offer.status === "PENDING" && timeLeft && (
+            <p
+              className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium ${
+                new Date(offer.expiresAt!).getTime() - Date.now() < 24 * 3600_000
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-muted text-muted-foreground"
+              }`}
+              title={`Termina em ${formatDateTime(offer.expiresAt)}`}
+            >
+              <Clock className="h-3 w-3" /> Termina em {timeLeft}
+            </p>
+          )}
         </div>
 
         <div className="relative rounded-md border bg-muted/50 p-3">
@@ -198,15 +285,31 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
         </div>
 
         <div className="mt-auto space-y-2">
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="outline" size="sm" onClick={handleCopy} disabled={!text}>
-              {copied ? <Check /> : <Copy />}
-              {copied ? "Copiado" : "Copiar Texto"}
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full"
+            onClick={handleCopyBoth}
+            disabled={!text || copyingBoth}
+          >
+            {copyingBoth ? <Loader2 className="animate-spin" /> : copied ? <Check /> : <ImagePlus />}
+            {copied ? "Copiado" : "Copiar texto + imagem"}
+          </Button>
+          <div className={`grid gap-2 ${canShare ? "grid-cols-3" : "grid-cols-2"}`}>
+            <Button variant="outline" size="sm" onClick={handleCopy} disabled={!text} title="Copiar só o texto">
+              <Copy />
+              Só texto
             </Button>
-            <Button variant="outline" size="sm" onClick={handleDownload} disabled={downloading}>
+            <Button variant="outline" size="sm" onClick={handleDownload} disabled={downloading} title="Baixar imagem">
               {downloading ? <Loader2 className="animate-spin" /> : <Download />}
-              Baixar Imagem
+              Imagem
             </Button>
+            {canShare && (
+              <Button variant="outline" size="sm" onClick={handleShare} disabled={!text} title="Compartilhar">
+                <Share2 />
+                Enviar
+              </Button>
+            )}
           </div>
 
           {offer.status === "PENDING" && (

@@ -73,6 +73,7 @@ export async function POST(req: Request) {
         discountPercent,
         imageUrl: input.imageUrl,
         affiliateLink,
+        expiresAt: input.expiresAt ?? null,
         aiText: text,
         status: "PENDING",
       },
@@ -111,6 +112,8 @@ export async function GET(req: Request) {
       discountPercent: q.minDiscount !== undefined ? { gte: q.minDiscount } : undefined,
       title: q.search ? { contains: q.search, mode: "insensitive" } : undefined,
       ...(Object.keys(dateFilter).length ? { [dateField]: dateFilter } : {}),
+      // Pendentes/descartadas com prazo vencido não aparecem (são apagadas pelo cron).
+      NOT: { status: { in: ["PENDING", "REJECTED"] }, expiresAt: { lt: new Date() } },
     };
 
     const [total, offers] = await prisma.$transaction([

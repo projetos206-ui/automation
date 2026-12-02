@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, PackageSearch, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { Loader2, PackageSearch, Plus, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { AddOfferDialog } from "@/components/offers/add-offer-dialog";
 import { OfferCard } from "@/components/offers/offer-card";
@@ -96,6 +96,29 @@ export default function OfertasPage() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // Apaga ofertas vencidas e confere na API se o desconto das pendentes ainda vale.
+  const verify = useMutation({
+    mutationFn: () =>
+      apiFetch<{
+        deletedByDeadline: number;
+        checked: number;
+        deletedByCheck: number;
+        checkError: string | null;
+        remaining: number;
+      }>("/api/offers/verify", { method: "POST" }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["offers"] });
+      qc.invalidateQueries({ queryKey: ["stats"] });
+      const removed = r.deletedByDeadline + r.deletedByCheck;
+      const msg =
+        `${r.checked} verificada(s) · ${removed} encerrada(s) e excluída(s)` +
+        (r.remaining ? ` · faltam ${r.remaining}, clique de novo` : "");
+      if (r.checkError) toast.warning(`${msg}. A Shopee falhou: ${r.checkError}`, { duration: 10_000 });
+      else toast.success(msg);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   // Cada chamada trabalha ~45 s (limite da Vercel); repete em rodadas até cobrir todas as regras.
   const runNow = useMutation({
     mutationFn: async () => {
@@ -150,6 +173,15 @@ export default function OfertasPage() {
             Refazer {fallbackCount.data.count} texto(s) padrão
           </Button>
         )}
+        <Button
+          variant="outline"
+          onClick={() => verify.mutate()}
+          disabled={verify.isPending}
+          title="Exclui ofertas que acabaram e confere se o desconto das pendentes continua"
+        >
+          {verify.isPending ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+          Verificar ofertas
+        </Button>
         <Button variant="outline" onClick={() => runNow.mutate()} disabled={runNow.isPending}>
           {runNow.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
           Buscar agora

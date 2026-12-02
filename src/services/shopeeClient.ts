@@ -31,6 +31,8 @@ export type ShopeeProduct = {
   productLink: string;
   offerLink: string;
   sales: number;
+  /** Fim do período da oferta, quando é um prazo real (a API usa o ano 2999 para "sem fim"). */
+  offerEndsAt: Date | null;
 };
 
 export type SearchOptions = {
@@ -135,10 +137,7 @@ async function graphqlOnce<T>(query: string, variables: Record<string, unknown>,
   return json.data;
 }
 
-const PRODUCT_OFFER_QUERY = /* GraphQL */ `
-  query ProductOffers($keyword: String, $sortType: Int, $page: Int, $limit: Int) {
-    productOfferV2(keyword: $keyword, sortType: $sortType, page: $page, limit: $limit) {
-      nodes {
+const NODE_FIELDS = /* GraphQL */ `
         itemId
         shopId
         productName
@@ -151,6 +150,14 @@ const PRODUCT_OFFER_QUERY = /* GraphQL */ `
         productLink
         offerLink
         sales
+        periodEndTime
+`;
+
+const PRODUCT_OFFER_QUERY = /* GraphQL */ `
+  query ProductOffers($keyword: String, $sortType: Int, $page: Int, $limit: Int) {
+    productOfferV2(keyword: $keyword, sortType: $sortType, page: $page, limit: $limit) {
+      nodes {
+        ${NODE_FIELDS}
       }
       pageInfo {
         page
@@ -174,9 +181,14 @@ type RawNode = {
   productLink: string;
   offerLink: string;
   sales?: number | null;
+  periodEndTime?: number | null;
 };
 
+const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+
 function normalize(node: RawNode): ShopeeProduct {
+  const endMs = node.periodEndTime ? Number(node.periodEndTime) * 1000 : NaN;
+  const offerEndsAt = Number.isFinite(endMs) && endMs < Date.now() + ONE_YEAR_MS ? new Date(endMs) : null;
   const price = Number(node.priceMin ?? node.price ?? 0);
   const discountPercent = Math.max(0, Math.round(Number(node.priceDiscountRate ?? 0)));
   const originalPrice =
@@ -196,7 +208,26 @@ function normalize(node: RawNode): ShopeeProduct {
     productLink: node.productLink,
     offerLink: node.offerLink,
     sales: Number(node.sales ?? 0),
+    offerEndsAt,
   };
+}
+
+/** Códigos de item da Shopee são numéricos; ofertas manuais sem código ("manual-…") não são verificáveis. */
+export function isShopeeItemId(id: string) {
+  return /^\d{1,20}$/.test(id);
+}
+
+/**
+ * Consulta um produto pelo código. Retorna null se ele não está mais no programa
+ * de afiliados (oferta encerrada).
+ */
+export async function lookupProduct(itemId: string): Promise<ShopeeProduct | null> {
+  if (!isShopeeItemId(itemId)) return null;
+  // itemId validado como só dígitos: seguro para entrar literal na consulta (o tipo do argumento é Int64).
+  const query = `{ productOfferV2(itemId: ${itemId}, limit: 1) { nodes { ${NODE_FIELDS} } } }`;
+  const data = await graphql<{ productOfferV2: { nodes: RawNode[] } }>(query, {});
+  const node = data.productOfferV2.nodes.find((n) => String(n.itemId) === itemId);
+  return node ? normalize(node) : null;
 }
 
 /** Consulta productOfferV2, pagina e filtra por desconto/comissão mínimos. */

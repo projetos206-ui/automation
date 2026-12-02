@@ -1,9 +1,14 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
 import { runFetchOffers } from "@/services/fetchOffersJob";
+import { runExpireOffers } from "@/services/expireOffersJob";
 
 export const maxDuration = 60; // aumente no plano Pro da Vercel se houver muitas regras
 export const dynamic = "force-dynamic";
+
+/** Divisão do tempo da execução: primeiro limpa/verifica ofertas, depois busca novas. */
+const EXPIRE_BUDGET_MS = 15_000;
+const TOTAL_BUDGET_MS = 48_000;
 
 function isAuthorized(req: Request) {
   const secret = process.env.CRON_SECRET;
@@ -21,9 +26,10 @@ export async function GET(req: Request) {
   }
   try {
     const startedAt = Date.now();
-    const summary = await runFetchOffers();
-    console.log("[cron] fetch concluído", summary);
-    return NextResponse.json({ ok: true, durationMs: Date.now() - startedAt, ...summary });
+    const expired = await runExpireOffers(EXPIRE_BUDGET_MS);
+    const summary = await runFetchOffers({ budgetMs: TOTAL_BUDGET_MS - (Date.now() - startedAt) });
+    console.log("[cron] concluído", { expired, summary });
+    return NextResponse.json({ ok: true, durationMs: Date.now() - startedAt, expired, ...summary });
   } catch (e) {
     console.error("[cron] erro", e);
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "Erro" }, { status: 500 });

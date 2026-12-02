@@ -35,6 +35,8 @@ export type OfferDTO = {
   status: OfferStatusValue;
   publishedAt: string | null;
   publishedWhere: string | null;
+  expiresAt: string | null;
+  lastCheckedAt: string | null;
   createdAt: string;
   category: { id: string; name: string; color: string };
 };

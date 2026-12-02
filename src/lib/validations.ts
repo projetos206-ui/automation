@@ -73,6 +73,14 @@ export const offerCreateSchema = z
     }, "Use o endereço de uma imagem da Shopee (botão direito na foto do produto > Copiar endereço da imagem)"),
     /** URL da página do produto (vinda do favorito); usada para descobrir o itemId. */
     productUrl: httpsUrl.optional(),
+    /** Quando a oferta acaba; vazio = sem prazo (ainda verificada pela API, se possível). */
+    expiresAt: z.preprocess(
+      (v) => (v === "" || v === null ? undefined : v),
+      z.coerce
+        .date()
+        .refine((d) => d.getTime() > Date.now(), "O fim da oferta precisa estar no futuro")
+        .optional(),
+    ),
     generateText: z.boolean().default(true),
     aiText: z.string().trim().max(1000).optional(),
   })

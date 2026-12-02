@@ -116,6 +116,8 @@ export async function runFetchOffers(opts: { ruleId?: string; budgetMs?: number 
               affiliateLink,
               aiText: text,
               status: "PENDING",
+              expiresAt: p.offerEndsAt,
+              lastCheckedAt: new Date(),
             },
           });
           summary.created++;

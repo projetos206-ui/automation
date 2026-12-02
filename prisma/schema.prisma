@@ -48,12 +48,18 @@ model Offer {
   status          OfferStatus @default(PENDING)
   publishedAt     DateTime?
   publishedWhere  String?
+  /// Quando a oferta acaba (da API ou informado ao adicionar). Pendentes vencidas são excluídas.
+  expiresAt       DateTime?
+  /// Última verificação na API se o desconto ainda vale.
+  lastCheckedAt   DateTime?
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
 
   @@index([status, createdAt])
   @@index([categoryId, status])
   @@index([publishedAt])
+  @@index([status, expiresAt])
+  @@index([status, lastCheckedAt])
 }
 
 model SearchRule {
