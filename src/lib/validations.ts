@@ -21,6 +21,12 @@ export const ruleCreateSchema = z.object({
 });
 export const ruleUpdateSchema = ruleCreateSchema.partial();
 
+/** Ativar/desativar várias regras de uma vez (todas, ou só as de uma categoria). */
+export const ruleBulkSchema = z.object({
+  isActive: z.boolean(),
+  categoryId: z.string().min(1).optional(),
+});
+
 const emptyToUndefined = (v: unknown) => (v === "" || v === null || v === "all" ? undefined : v);
 
 export const offersQuerySchema = z.object({

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { handleApiError, readJson, requireSession } from "@/lib/api";
-import { ruleCreateSchema } from "@/lib/validations";
+import { ruleBulkSchema, ruleCreateSchema } from "@/lib/validations";
 
 const include = { category: { select: { id: true, name: true, color: true } } } as const;
 
@@ -10,6 +10,21 @@ export async function GET() {
     await requireSession();
     const rules = await prisma.searchRule.findMany({ orderBy: { createdAt: "desc" }, include });
     return NextResponse.json(rules);
+  } catch (e) {
+    return handleApiError(e);
+  }
+}
+
+/** PATCH /api/rules  body: { isActive, categoryId? } — ativa/desativa todas (ou as de uma categoria). */
+export async function PATCH(req: Request) {
+  try {
+    await requireSession();
+    const { isActive, categoryId } = ruleBulkSchema.parse(await readJson(req));
+    const { count } = await prisma.searchRule.updateMany({
+      where: { ...(categoryId && { categoryId }), isActive: !isActive },
+      data: { isActive },
+    });
+    return NextResponse.json({ updated: count });
   } catch (e) {
     return handleApiError(e);
   }

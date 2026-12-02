@@ -113,7 +113,8 @@ export async function GET(req: Request) {
       title: q.search ? { contains: q.search, mode: "insensitive" } : undefined,
       ...(Object.keys(dateFilter).length ? { [dateField]: dateFilter } : {}),
       // Pendentes/descartadas com prazo vencido não aparecem (são apagadas pelo cron).
-      NOT: { status: { in: ["PENDING", "REJECTED"] }, expiresAt: { lt: new Date() } },
+      // Atenção: expiresAt nulo = sem prazo, precisa aparecer (NOT com NULL esconderia essas).
+      OR: [{ status: "PUBLISHED" }, { expiresAt: null }, { expiresAt: { gte: new Date() } }],
     };
 
     const [total, offers] = await prisma.$transaction([

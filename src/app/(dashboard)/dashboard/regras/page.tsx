@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { Loader2, Pencil, Play, Plus, Power, PowerOff, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { CategoryBadge } from "@/components/offers/category-badge";
 import { Button } from "@/components/ui/button";
@@ -110,18 +110,76 @@ export default function RegrasPage() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const [bulkCategory, setBulkCategory] = useState("all");
+  const bulk = useMutation({
+    mutationFn: (isActive: boolean) =>
+      apiFetch<{ updated: number }>("/api/rules", {
+        method: "PATCH",
+        json: { isActive, categoryId: bulkCategory === "all" ? undefined : bulkCategory },
+      }),
+    onSuccess: (r, isActive) => {
+      invalidate();
+      toast.success(`${r.updated} regra(s) ${isActive ? "ativada(s)" : "desativada(s)"}`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const scoped = (rules.data ?? []).filter((r) => bulkCategory === "all" || r.categoryId === bulkCategory);
+  const activeCount = scoped.filter((r) => r.isActive).length;
+
   const noCategories = categories.data && categories.data.length === 0;
 
   return (
     <div>
       <PageHeader
         title="Regras de busca"
-        description="O cron roda a cada 2 horas e busca ofertas para todas as regras ativas."
+        description="A busca automática (cron) e o botão &quot;Buscar agora&quot; usam só as regras ativas."
       >
         <Button onClick={() => setForm(emptyForm(categories.data?.[0]?.id))} disabled={noCategories}>
           <Plus /> Nova regra
         </Button>
       </PageHeader>
+
+      {!!rules.data?.length && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3">
+          <Select value={bulkCategory} onValueChange={setBulkCategory}>
+            <SelectTrigger className="w-56">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todas as categorias</SelectItem>
+              {categories.data?.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <span className="text-sm text-muted-foreground">
+            {activeCount} de {scoped.length} ativa(s)
+          </span>
+          <div className="ml-auto flex gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bulk.isPending || activeCount === scoped.length}
+              onClick={() => bulk.mutate(true)}
+            >
+              {bulk.isPending && bulk.variables === true ? <Loader2 className="animate-spin" /> : <Power />}
+              Ativar todas
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bulk.isPending || activeCount === 0}
+              onClick={() => bulk.mutate(false)}
+            >
+              {bulk.isPending && bulk.variables === false ? <Loader2 className="animate-spin" /> : <PowerOff />}
+              Desativar todas
+            </Button>
+          </div>
+        </div>
+      )}
 
       {noCategories && (
         <p className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
