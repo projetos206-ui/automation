@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiFetch, toQueryString } from "@/lib/fetcher";
-import type { CategoryDTO, OfferDTO, Paginated, RuleDTO, StatsDTO } from "@/lib/types";
+import type { CategoryDTO, GarimpoSettingsDTO, OfferDTO, Paginated, RuleDTO, StatsDTO } from "@/lib/types";
 import type { OfferStatusValue } from "@/lib/validations";
 
 export const queryKeys = {
@@ -11,7 +11,15 @@ export const queryKeys = {
   rules: ["rules"] as const,
   offers: (filters: Record<string, unknown>) => ["offers", filters] as const,
   stats: ["stats"] as const,
+  garimpo: ["garimpo-settings"] as const,
 };
+
+export function useGarimpoSettings() {
+  return useQuery({
+    queryKey: queryKeys.garimpo,
+    queryFn: () => apiFetch<GarimpoSettingsDTO>("/api/settings/garimpo"),
+  });
+}
 
 export function useCategories() {
   return useQuery({ queryKey: queryKeys.categories, queryFn: () => apiFetch<CategoryDTO[]>("/api/categories") });

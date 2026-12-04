@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
   url       = env("DATABASE_URL") // Neon: conexão "pooled" (host com -pooler), usada pelo app
   directUrl = env("DIRECT_URL") // Neon: conexão direta (sem -pooler), usada pelo prisma migrate
 }
@@ -24,13 +24,17 @@ model User {
 }
 
 model Category {
-  id        String       @id @default(cuid())
-  name      String       @unique
-  color     String       @default("#ee4d2d")
-  createdAt DateTime     @default(now())
-  updatedAt DateTime     @updatedAt
-  offers    Offer[]
-  rules     SearchRule[]
+  id            String       @id @default(cuid())
+  name          String       @unique
+  color         String       @default("#ee4d2d")
+  /// Filtros da categoria; vazio = usa o padrão do garimpo (GarimpoSettings).
+  minDiscount   Int?
+  minCommission Float?
+  maxResults    Int?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  offers        Offer[]
+  rules         SearchRule[]
 }
 
 model Offer {
@@ -52,6 +56,10 @@ model Offer {
   expiresAt       DateTime?
   /// Última verificação na API se o desconto ainda vale.
   lastCheckedAt   DateTime?
+  /// Comissão em % na última busca; null = a API não informou.
+  commissionRate  Float?
+  /// Quando o produto voltou a ter desconto suficiente depois de ter ficado abaixo do mínimo.
+  rediscountedAt  DateTime?
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
 
@@ -63,20 +71,115 @@ model Offer {
 }
 
 model SearchRule {
-  id            String    @id @default(cuid())
-  categoryId    String
-  category      Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
-  keyword       String
-  minDiscount   Int       @default(0)
+  id             String           @id @default(cuid())
+  categoryId     String
+  category       Category         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  keyword        String
+  /// Filtros da palavra-chave; vazio = usa o da categoria e, depois, o padrão do garimpo.
+  minDiscount    Int?
   /// Taxa de comissão mínima em % (ex.: 5 = 5%)
-  minCommission Float     @default(0)
-  maxResults    Int       @default(20)
-  isActive      Boolean   @default(true)
-  lastRunAt     DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  minCommission  Float?
+  maxResults     Int?
+  isActive       Boolean          @default(true)
+  lastRunAt      DateTime?
+  /// Fila: enquanto no futuro, a regra está em execução e não é pega por outro processo.
+  lockedUntil    DateTime?
+  lastStatus     SearchRunStatus?
+  lastError      String?
+  lastDurationMs Int?
+  lastFound      Int?
+  lastImported   Int?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  runs           SearchRun[]
 
-  @@index([isActive])
+  @@index([isActive, lastRunAt])
+}
+
+enum SearchRunStatus {
+  SUCCESS
+  PARTIAL
+  ERROR
+}
+
+enum UnknownCommissionPolicy {
+  APPROVE
+  REJECT
+}
+
+/// Configuração global do garimpo (linha única, id = "default").
+model GarimpoSettings {
+  id                String                  @id @default("default")
+  minDiscount       Int                     @default(15)
+  minCommission     Float                   @default(3)
+  maxResults        Int                     @default(15)
+  /// Páginas de 50 itens consultadas por palavra-chave quando a 1ª não basta.
+  maxPages          Int                     @default(2)
+  /// sortType enviado à API (1 relevância, 2 mais vendidos, 3 maior preço, 4 menor preço, 5 maior comissão).
+  sortType          Int                     @default(2)
+  concurrency       Int                     @default(2)
+  cacheMinutes      Int                     @default(10)
+  maxAttempts       Int                     @default(3)
+  unknownCommission UnknownCommissionPolicy @default(APPROVE)
+  updatedAt         DateTime                @updatedAt
+}
+
+/// Registro de cada pesquisa executada (monitoramento e relatório de descartes).
+model SearchRun {
+  id                  String          @id @default(cuid())
+  batchId             String
+  ruleId              String?
+  rule                SearchRule?     @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  categoryId          String?
+  keyword             String
+  startedAt           DateTime        @default(now())
+  durationMs          Int
+  status              SearchRunStatus
+  error               String?
+  apiRequests         Int             @default(0)
+  cacheHit            Boolean         @default(false)
+  pages               Int             @default(0)
+  found               Int             @default(0)
+  approved            Int             @default(0)
+  imported            Int             @default(0)
+  updated             Int             @default(0)
+  rediscounted        Int             @default(0)
+  discardDiscount     Int             @default(0)
+  discardCommission   Int             @default(0)
+  discardStock        Int             @default(0)
+  discardDuplicate    Int             @default(0)
+  discardIncomplete   Int             @default(0)
+  discardInvalidPrice Int             @default(0)
+  discardNoLink       Int             @default(0)
+  /// Excedentes: aprovados além do limite de produtos por pesquisa.
+  discardOverLimit    Int             @default(0)
+
+  @@index([startedAt])
+  @@index([categoryId, startedAt])
+  @@index([ruleId, startedAt])
+}
+
+/// Histórico de preços por produto da Shopee. Sem chave estrangeira de propósito:
+/// continua existindo quando a oferta é excluída (vencida) e permite ver quando ela volta.
+model PriceHistory {
+  id              String   @id @default(cuid())
+  shopeeItemId    String
+  price           Decimal  @db.Decimal(12, 2)
+  originalPrice   Decimal? @db.Decimal(12, 2)
+  discountPercent Int
+  commissionRate  Float?
+  recordedAt      DateTime @default(now())
+
+  @@index([shopeeItemId, recordedAt])
+}
+
+/// Cache curto das respostas de busca da Shopee (chave = palavra-chave normalizada + ordenação + página).
+model SearchCache {
+  key       String   @id
+  payload   Json
+  fetchedAt DateTime @default(now())
+
+  @@index([fetchedAt])
 }
 
 /// Credenciais da API de Afiliados criptografadas com AES-256-GCM (linha única, id = "shopee").

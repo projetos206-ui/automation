@@ -241,7 +241,18 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
               <span className="text-xs text-muted-foreground line-through">{formatBRL(offer.originalPrice)}</span>
             )}
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">Encontrada em {formatDateTime(offer.createdAt)}</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Encontrada em {formatDateTime(offer.createdAt)}
+            {offer.commissionRate != null && ` · comissão ${offer.commissionRate.toLocaleString("pt-BR")}%`}
+          </p>
+          {offer.rediscountedAt && (
+            <p
+              className="mt-1 inline-flex rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-800"
+              title={`Desconto voltou em ${formatDateTime(offer.rediscountedAt)}`}
+            >
+              Voltou à promoção
+            </p>
+          )}
           {offer.status === "PENDING" && timeLeft && (
             <p
               className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium ${

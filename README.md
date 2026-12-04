@@ -54,6 +54,25 @@ Para rodar a cada 2h no Hobby, use um agendador externo (ex.: cron-job.org) cham
 
 Trocar a senha do dashboard: `npm run user:password -- email@exemplo.com "NovaSenhaForte"`.
 
+## Garimpo automático
+
+Fluxo de cada execução (`src/services/fetchOffersJob.ts`):
+fila de regras ativas (as mais antigas primeiro) → 2 workers → busca na API (cache de 10 min,
+página 2 só se faltar produto) → aprovação separada (`src/services/garimpo/evaluate.ts`) →
+duplicados em lote pelo ID da Shopee → importação em lote + histórico de preços → registro
+em `SearchRun` (tela **Monitoramento**). Os textos entram com o modelo padrão e são reescritos
+pelo Gemini no tempo que sobra.
+
+- **Filtros:** padrão em Configurações → Garimpo (15% desconto, 3% comissão, 15 produtos);
+  cada categoria e cada palavra-chave pode ter os seus (campo em branco = herda).
+- **A cada 5 minutos:** a Vercel Hobby só permite cron diário, então o workflow
+  `.github/workflows/garimpo.yml` chama `/api/cron/fetch`. No GitHub, em *Settings → Secrets and
+  variables → Actions*, crie `GARIMPO_URL` (`https://SEU-PROJETO.vercel.app/api/cron/fetch`) e
+  `CRON_SECRET` (o mesmo da Vercel).
+- **Scripts:** `npm run db:backup` (JSON em `backups/`, fora do git) e
+  `npm run db:reorganize` (simula; `-- --apply` grava).
+- **Desfazer a migração `garimpo_otimizado`:** `prisma/rollback/*.down.sql`.
+
 ## Variáveis de ambiente
 
 | Variável | Uso |

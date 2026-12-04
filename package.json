@@ -14,7 +14,9 @@
     "db:seed": "prisma db seed",
     "db:seed-rules": "tsx --env-file=.env prisma/seed-rules.ts",
     "user:password": "tsx --env-file=.env prisma/set-password.ts",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "db:backup": "tsx --env-file=.env prisma/backup.ts",
+    "db:reorganize": "tsx --env-file=.env prisma/reorganize-rules.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { BookmarkletCard } from "@/components/settings/bookmarklet-card";
+import { GarimpoCard } from "@/components/settings/garimpo-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -51,8 +52,8 @@ export default function ConfiguracoesPage() {
   });
 
   return (
-    <div className="max-w-2xl">
-      <PageHeader title="Configurações" description="Integração com a API de Afiliados da Shopee" />
+    <div className="max-w-3xl space-y-6">
+      <PageHeader title="Configurações" description="Integração com a API de Afiliados da Shopee e garimpo automático" />
 
       <Card>
         <CardHeader>
@@ -121,6 +122,7 @@ export default function ConfiguracoesPage() {
         </CardContent>
       </Card>
 
+      <GarimpoCard />
       <BookmarkletCard />
     </div>
   );

@@ -15,13 +15,14 @@ export async function GET() {
   }
 }
 
-/** PATCH /api/rules  body: { isActive, categoryId? } — ativa/desativa todas (ou as de uma categoria). */
+/** PATCH /api/rules  body: { isActive, ids?, categoryId? } — ativa/desativa as regras filtradas (ou todas). */
 export async function PATCH(req: Request) {
   try {
     await requireSession();
-    const { isActive, categoryId } = ruleBulkSchema.parse(await readJson(req));
+    const { isActive, categoryId, ids } = ruleBulkSchema.parse(await readJson(req));
+    if (ids && !ids.length) return NextResponse.json({ updated: 0 });
     const { count } = await prisma.searchRule.updateMany({
-      where: { ...(categoryId && { categoryId }), isActive: !isActive },
+      where: { ...(ids && { id: { in: ids } }), ...(categoryId && { categoryId }), isActive: !isActive },
       data: { isActive },
     });
     return NextResponse.json({ updated: count });

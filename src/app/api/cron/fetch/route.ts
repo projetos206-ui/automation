@@ -7,7 +7,7 @@ export const maxDuration = 60; // aumente no plano Pro da Vercel se houver muita
 export const dynamic = "force-dynamic";
 
 /** Divisão do tempo da execução: primeiro limpa/verifica ofertas, depois busca novas. */
-const EXPIRE_BUDGET_MS = 15_000;
+const EXPIRE_BUDGET_MS = 10_000; // roda a cada 5 min: pouco tempo por vez já dá conta
 const TOTAL_BUDGET_MS = 48_000;
 
 function isAuthorized(req: Request) {
@@ -29,7 +29,7 @@ export async function GET(req: Request) {
     const expired = await runExpireOffers(EXPIRE_BUDGET_MS);
     const summary = await runFetchOffers({ budgetMs: TOTAL_BUDGET_MS - (Date.now() - startedAt) });
     console.log("[cron] concluído", { expired, summary });
-    return NextResponse.json({ ok: true, durationMs: Date.now() - startedAt, expired, ...summary });
+    return NextResponse.json({ ok: true, ...summary, expired, durationMs: Date.now() - startedAt });
   } catch (e) {
     console.error("[cron] erro", e);
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "Erro" }, { status: 500 });

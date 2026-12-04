@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, Pencil, Play, Plus, Power, PowerOff, Trash2 } from "lucide-react";
+import { AlertCircle, Loader2, Pencil, Play, Plus, Power, PowerOff, Trash2 } from "lucide-react";
+import { FilterInputs, toFilterForm, type FilterDefaults } from "@/components/dashboard/filter-inputs";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { CategoryBadge } from "@/components/offers/category-badge";
 import { Button } from "@/components/ui/button";
@@ -22,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { queryKeys, useCategories, useRules } from "@/hooks/use-api";
+import { queryKeys, useCategories, useGarimpoSettings, useRules } from "@/hooks/use-api";
 import { apiFetch } from "@/lib/fetcher";
 import type { FetchRunSummary, RuleDTO } from "@/lib/types";
 import { formatDateTime } from "@/lib/utils";
@@ -40,16 +41,29 @@ type FormState = {
 const emptyForm = (categoryId = ""): FormState => ({
   categoryId,
   keyword: "",
-  minDiscount: "20",
-  minCommission: "0",
-  maxResults: "20",
+  minDiscount: "",
+  minCommission: "",
+  maxResults: "",
   isActive: true,
 });
 
 export default function RegrasPage() {
   const rules = useRules();
   const categories = useCategories();
+  const settings = useGarimpoSettings();
   const qc = useQueryClient();
+
+  /** Valores herdados (categoria → padrão do garimpo) para uma categoria. */
+  const inheritedFor = (categoryId: string): FilterDefaults | undefined => {
+    const s = settings.data;
+    if (!s) return undefined;
+    const c = categories.data?.find((x) => x.id === categoryId);
+    return {
+      minDiscount: c?.minDiscount ?? s.minDiscount,
+      minCommission: c?.minCommission ?? s.minCommission,
+      maxResults: c?.maxResults ?? s.maxResults,
+    };
+  };
   const [form, setForm] = useState<FormState | null>(null);
   const [toDelete, setToDelete] = useState<RuleDTO | null>(null);
 
@@ -63,9 +77,10 @@ export default function RegrasPage() {
       const body = {
         categoryId: f.categoryId,
         keyword: f.keyword,
-        minDiscount: Number(f.minDiscount || 0),
-        minCommission: Number(f.minCommission || 0),
-        maxResults: Number(f.maxResults || 20),
+        // Vazio = herda da categoria / padrão do garimpo.
+        minDiscount: f.minDiscount,
+        minCommission: f.minCommission,
+        maxResults: f.maxResults,
         isActive: f.isActive,
       };
       return f.id
@@ -103,19 +118,34 @@ export default function RegrasPage() {
       qc.invalidateQueries({ queryKey: ["offers"] });
       qc.invalidateQueries({ queryKey: queryKeys.stats });
       if (s.errors.length) toast.error(s.errors[0].message);
+      else if (s.rulesLocked) toast.info("Essa pesquisa já está rodando (busca automática). Tente em instantes.");
       else if (s.rulesRemaining)
         toast.info(`${s.created} nova(s) oferta(s). Faltou tempo para o resto: clique ▶ de novo para continuar.`);
-      else toast.success(`${s.created} nova(s) oferta(s) · ${s.skipped} já existente(s)`);
+      else
+        toast.success(
+          `${s.found} encontrado(s) · ${s.approved} aprovado(s) · ${s.created} novo(s) · ${s.skipped} já existente(s)`,
+        );
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
   const [bulkCategory, setBulkCategory] = useState("all");
+  const [search, setSearch] = useState("");
+  const term = search.trim().toLocaleLowerCase("pt-BR");
+  // A lista e os botões em massa usam o mesmo filtro: só as regras visíveis são ativadas/desativadas.
+  const scoped = (rules.data ?? []).filter(
+    (r) =>
+      (bulkCategory === "all" || r.categoryId === bulkCategory) &&
+      (!term || r.keyword.toLocaleLowerCase("pt-BR").includes(term)),
+  );
+  const activeCount = scoped.filter((r) => r.isActive).length;
+  const filtered = bulkCategory !== "all" || !!term;
+
   const bulk = useMutation({
     mutationFn: (isActive: boolean) =>
       apiFetch<{ updated: number }>("/api/rules", {
         method: "PATCH",
-        json: { isActive, categoryId: bulkCategory === "all" ? undefined : bulkCategory },
+        json: { isActive, ids: scoped.map((r) => r.id) },
       }),
     onSuccess: (r, isActive) => {
       invalidate();
@@ -124,16 +154,13 @@ export default function RegrasPage() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const scoped = (rules.data ?? []).filter((r) => bulkCategory === "all" || r.categoryId === bulkCategory);
-  const activeCount = scoped.filter((r) => r.isActive).length;
-
   const noCategories = categories.data && categories.data.length === 0;
 
   return (
     <div>
       <PageHeader
         title="Regras de busca"
-        description="A busca automática (cron) e o botão &quot;Buscar agora&quot; usam só as regras ativas."
+        description="A busca automática e o botão &quot;Buscar agora&quot; usam só as regras ativas. Filtros em branco usam o padrão da categoria ou do garimpo."
       >
         <Button onClick={() => setForm(emptyForm(categories.data?.[0]?.id))} disabled={noCategories}>
           <Plus /> Nova regra
@@ -155,6 +182,12 @@ export default function RegrasPage() {
               ))}
             </SelectContent>
           </Select>
+          <Input
+            className="w-56"
+            placeholder="Buscar palavra-chave"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
           <span className="text-sm text-muted-foreground">
             {activeCount} de {scoped.length} ativa(s)
           </span>
@@ -166,7 +199,7 @@ export default function RegrasPage() {
               onClick={() => bulk.mutate(true)}
             >
               {bulk.isPending && bulk.variables === true ? <Loader2 className="animate-spin" /> : <Power />}
-              Ativar todas
+              {filtered ? "Ativar filtradas" : "Ativar todas"}
             </Button>
             <Button
               size="sm"
@@ -175,7 +208,7 @@ export default function RegrasPage() {
               onClick={() => bulk.mutate(false)}
             >
               {bulk.isPending && bulk.variables === false ? <Loader2 className="animate-spin" /> : <PowerOff />}
-              Desativar todas
+              {filtered ? "Desativar filtradas" : "Desativar todas"}
             </Button>
           </div>
         </div>
@@ -194,6 +227,8 @@ export default function RegrasPage() {
           </div>
         ) : !rules.data?.length ? (
           <p className="py-16 text-center text-muted-foreground">Nenhuma regra cadastrada.</p>
+        ) : !scoped.length ? (
+          <p className="py-16 text-center text-muted-foreground">Nenhuma regra com esse filtro.</p>
         ) : (
           <Table>
             <TableHeader>
@@ -205,11 +240,12 @@ export default function RegrasPage() {
                 <TableHead>Comissão mín.</TableHead>
                 <TableHead>Máx.</TableHead>
                 <TableHead>Última execução</TableHead>
+                <TableHead>Resultado</TableHead>
                 <TableHead className="text-right">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rules.data.map((r) => (
+              {scoped.map((r) => (
                 <TableRow key={r.id}>
                   <TableCell>
                     <Switch checked={r.isActive} onCheckedChange={() => toggle.mutate(r)} aria-label="Ativar regra" />
@@ -218,10 +254,27 @@ export default function RegrasPage() {
                   <TableCell>
                     <CategoryBadge name={r.category.name} color={r.category.color} />
                   </TableCell>
-                  <TableCell>{r.minDiscount}%</TableCell>
-                  <TableCell>{r.minCommission}%</TableCell>
-                  <TableCell>{r.maxResults}</TableCell>
+                  <Effective own={r.minDiscount} inherited={inheritedFor(r.categoryId)?.minDiscount} suffix="%" />
+                  <Effective own={r.minCommission} inherited={inheritedFor(r.categoryId)?.minCommission} suffix="%" />
+                  <Effective own={r.maxResults} inherited={inheritedFor(r.categoryId)?.maxResults} />
                   <TableCell className="whitespace-nowrap text-muted-foreground">{formatDateTime(r.lastRunAt)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-xs">
+                    {r.lockedUntil && new Date(r.lockedUntil).getTime() > Date.now() ? (
+                      <span className="inline-flex items-center gap-1 text-blue-700">
+                        <Loader2 className="h-3 w-3 animate-spin" /> rodando
+                      </span>
+                    ) : r.lastStatus === "ERROR" ? (
+                      <span className="inline-flex items-center gap-1 text-destructive" title={r.lastError ?? ""}>
+                        <AlertCircle className="h-3 w-3" /> erro
+                      </span>
+                    ) : r.lastStatus ? (
+                      <span className="text-muted-foreground" title={`${r.lastDurationMs ?? 0} ms`}>
+                        {r.lastFound ?? 0} achados · {r.lastImported ?? 0} novos
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
                   <TableCell className="whitespace-nowrap text-right">
                     <Button
                       size="icon"
@@ -241,9 +294,7 @@ export default function RegrasPage() {
                           id: r.id,
                           categoryId: r.categoryId,
                           keyword: r.keyword,
-                          minDiscount: String(r.minDiscount),
-                          minCommission: String(r.minCommission),
-                          maxResults: String(r.maxResults),
+                          ...toFilterForm(r),
                           isActive: r.isActive,
                         })
                       }
@@ -304,42 +355,12 @@ export default function RegrasPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className="space-y-2">
-                  <Label htmlFor="minDiscount">Desc. mín. (%)</Label>
-                  <Input
-                    id="minDiscount"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={form.minDiscount}
-                    onChange={(e) => setForm({ ...form, minDiscount: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="minCommission">Comissão mín. (%)</Label>
-                  <Input
-                    id="minCommission"
-                    type="number"
-                    min={0}
-                    max={100}
-                    step="0.1"
-                    value={form.minCommission}
-                    onChange={(e) => setForm({ ...form, minCommission: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="maxResults">Máx. resultados</Label>
-                  <Input
-                    id="maxResults"
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={form.maxResults}
-                    onChange={(e) => setForm({ ...form, maxResults: e.target.value })}
-                  />
-                </div>
-              </div>
+              <FilterInputs
+                value={form}
+                onChange={(v) => setForm({ ...form, ...v })}
+                inherited={inheritedFor(form.categoryId)}
+                inheritedFrom="da categoria ou o padrão do garimpo (Configurações)"
+              />
 
               <div className="flex items-center gap-3">
                 <Switch
@@ -388,5 +409,16 @@ export default function RegrasPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** Valor efetivo do filtro; quando herdado, aparece mais claro com a indicação "padrão". */
+function Effective({ own, inherited, suffix = "" }: { own: number | null; inherited?: number; suffix?: string }) {
+  if (own != null) return <TableCell>{own}{suffix}</TableCell>;
+  return (
+    <TableCell className="text-muted-foreground" title="Herdado da categoria ou do padrão do garimpo">
+      {inherited ?? "—"}
+      {inherited != null && suffix} <span className="text-[10px]">padrão</span>
+    </TableCell>
   );
 }

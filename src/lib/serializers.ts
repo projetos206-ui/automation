@@ -20,6 +20,8 @@ export function serializeOffer(o: OfferWithCategory): OfferDTO {
     publishedWhere: o.publishedWhere,
     expiresAt: o.expiresAt?.toISOString() ?? null,
     lastCheckedAt: o.lastCheckedAt?.toISOString() ?? null,
+    commissionRate: o.commissionRate,
+    rediscountedAt: o.rediscountedAt?.toISOString() ?? null,
     createdAt: o.createdAt.toISOString(),
     category: { id: o.category.id, name: o.category.name, color: o.category.color },
   };

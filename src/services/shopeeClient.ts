@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/crypto";
 
@@ -26,22 +27,14 @@ export type ShopeeProduct = {
   price: number;
   originalPrice: number | null;
   discountPercent: number;
-  commissionRate: number; // em % (ex.: 7 = 7%)
+  /** Em % (ex.: 7 = 7%); null quando a API não informa a comissão. */
+  commissionRate: number | null;
   imageUrl: string;
   productLink: string;
   offerLink: string;
   sales: number;
   /** Fim do período da oferta, quando é um prazo real (a API usa o ano 2999 para "sem fim"). */
   offerEndsAt: Date | null;
-};
-
-export type SearchOptions = {
-  maxResults?: number;
-  minDiscount?: number;
-  minCommission?: number; // em %
-  /** 1 RELEVANCE_DESC, 2 ITEM_SOLD_DESC, 3 PRICE_DESC, 4 PRICE_ASC, 5 COMMISSION_DESC */
-  sortType?: 1 | 2 | 3 | 4 | 5;
-  maxPages?: number;
 };
 
 export class ShopeeApiError extends Error {}
@@ -68,39 +61,94 @@ export function buildAuthHeader(creds: ShopeeCredentials, payload: string, times
 }
 
 export class ShopeeTransientError extends ShopeeApiError {}
+/** Limite de requisições atingido (HTTP 429 ou mensagem de limite da API). */
+export class ShopeeRateLimitError extends ShopeeTransientError {
+  constructor(message: string, readonly retryAfterMs: number | null) {
+    super(message);
+  }
+}
 
-/** Códigos/HTTP em que vale tentar de novo: "System Error" intermitente, limite de taxa, falhas do servidor. */
+/** O tempo da execução acabou antes de conseguir resposta (a regra volta para a fila). */
+export class ShopeeTimeBudgetError extends ShopeeApiError {
+  constructor() {
+    super("Sem tempo para consultar a Shopee nesta execução");
+  }
+}
+
+/** Códigos/HTTP em que vale tentar de novo: "System Error" intermitente, falhas do servidor. */
 const RETRYABLE_CODES = new Set([10000, 10030, 10031]);
-// A API de afiliados devolve "System Error" (10000) de forma intermitente em ~metade das
-// chamadas, independentemente da consulta; por isso várias tentativas com espera crescente.
-const MAX_ATTEMPTS = 5;
+/** Padrão de tentativas (o garimpo usa o valor configurado em GarimpoSettings.maxAttempts). */
+export const DEFAULT_MAX_ATTEMPTS = 3;
 const MIN_INTERVAL_MS = 350; // espaçamento mínimo entre pedidos à Shopee (por instância)
+const MAX_RATE_LIMIT_WAIT_MS = 30_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let nextSlot = 0;
-/** Fila simples: garante um intervalo mínimo entre o início de dois pedidos. */
+/** Fila simples compartilhada por todos os workers: intervalo mínimo entre o início de dois pedidos. */
 async function throttle() {
   const now = Date.now();
   const wait = Math.max(0, nextSlot - now);
   nextSlot = Math.max(now, nextSlot) + MIN_INTERVAL_MS;
   if (wait) await sleep(wait);
 }
+/** Após limite de taxa, segura TODOS os pedidos desta instância (não só o que falhou). */
+function pauseAll(ms: number) {
+  nextSlot = Math.max(nextSlot, Date.now() + ms);
+}
 
-async function graphql<T>(query: string, variables: Record<string, unknown>, creds?: ShopeeCredentials): Promise<T> {
-  const credentials = creds ?? (await getShopeeCredentials());
+/** Contador de requisições reais à API (tentativas incluídas), para o monitoramento. */
+export type RequestMeter = { requests: number; rateLimited: number };
+
+export type GraphqlOptions = {
+  creds?: ShopeeCredentials;
+  meter?: RequestMeter;
+  maxAttempts?: number;
+  /** Horário-limite (ms): não começa tentativa nem espera que passe dele (limite de 60 s da Vercel). */
+  deadline?: number;
+};
+
+async function graphql<T>(query: string, variables: Record<string, unknown>, opts: GraphqlOptions = {}): Promise<T> {
+  const credentials = opts.creds ?? (await getShopeeCredentials());
+  const maxAttempts = Math.max(1, opts.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
+  const { deadline } = opts;
   for (let attempt = 1; ; attempt++) {
+    if (deadline && deadline - Date.now() < 3_000) throw new ShopeeTimeBudgetError();
     try {
-      return await graphqlOnce<T>(query, variables, credentials);
+      if (opts.meter) opts.meter.requests++;
+      return await graphqlOnce<T>(query, variables, credentials, deadline);
     } catch (err) {
-      if (!(err instanceof ShopeeTransientError) || attempt >= MAX_ATTEMPTS) throw err;
-      // 0,7s, 1,4s, 2,8s, 4s + variação aleatória
-      await sleep(Math.min(700 * 2 ** (attempt - 1), 4000) + Math.random() * 400);
+      if (err instanceof ShopeeRateLimitError && opts.meter) opts.meter.rateLimited++;
+      if (!(err instanceof ShopeeTransientError) || attempt >= maxAttempts) throw err;
+      const wait =
+        err instanceof ShopeeRateLimitError
+          ? // Respeita o Retry-After quando a API manda; senão espera progressiva (5 s, 10 s, 20 s...).
+            Math.min(err.retryAfterMs ?? 5_000 * 2 ** (attempt - 1), MAX_RATE_LIMIT_WAIT_MS)
+          : // 0,7 s, 1,4 s, 2,8 s, 4 s + variação aleatória
+            Math.min(700 * 2 ** (attempt - 1), 4000) + Math.random() * 400;
+      if (deadline && Date.now() + wait > deadline - 3_000) throw err;
+      if (err instanceof ShopeeRateLimitError) pauseAll(wait);
+      await sleep(wait);
     }
   }
 }
 
-async function graphqlOnce<T>(query: string, variables: Record<string, unknown>, credentials: ShopeeCredentials): Promise<T> {
+function parseRetryAfter(value: string | null): number | null {
+  if (!value) return null;
+  const secs = Number(value);
+  if (Number.isFinite(secs)) return Math.max(0, secs * 1000);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+}
+
+const RATE_LIMIT_MESSAGE = /rate.?limit|too many requests|frequen/i;
+
+async function graphqlOnce<T>(
+  query: string,
+  variables: Record<string, unknown>,
+  credentials: ShopeeCredentials,
+  deadline?: number,
+): Promise<T> {
   await throttle();
   // Assina na hora do envio: o timestamp precisa ser recente a cada tentativa.
   const payload = JSON.stringify({ query, variables });
@@ -113,22 +161,27 @@ async function graphqlOnce<T>(query: string, variables: Record<string, unknown>,
     },
     body: payload,
     cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(deadline ? Math.max(1_000, Math.min(20_000, deadline - Date.now())) : 20_000),
   });
 
+  const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
   const text = await res.text();
   let json: { data?: T; errors?: { message: string; extensions?: { code?: number; message?: string } }[] };
   try {
     json = JSON.parse(text);
   } catch {
-    if (res.status === 429 || res.status >= 500) throw new ShopeeTransientError(`Shopee indisponível (HTTP ${res.status})`);
+    if (res.status === 429) throw new ShopeeRateLimitError("Shopee: limite de requisições (HTTP 429)", retryAfterMs);
+    if (res.status >= 500) throw new ShopeeTransientError(`Shopee indisponível (HTTP ${res.status})`);
     throw new ShopeeApiError(`Resposta inválida da Shopee (HTTP ${res.status})`);
   }
   if (!res.ok || json.errors?.length) {
     const err = json.errors?.[0];
     const msg = err?.extensions?.message || err?.message || `HTTP ${res.status}`;
     const code = err?.extensions?.code;
-    if (res.status === 429 || res.status >= 500 || (code !== undefined && RETRYABLE_CODES.has(code))) {
+    if (res.status === 429 || RATE_LIMIT_MESSAGE.test(msg)) {
+      throw new ShopeeRateLimitError(`Shopee API: limite de requisições (${msg})`, retryAfterMs);
+    }
+    if (res.status >= 500 || (code !== undefined && RETRYABLE_CODES.has(code))) {
       throw new ShopeeTransientError(`Shopee API: ${msg} (tente de novo em instantes)`);
     }
     throw new ShopeeApiError(`Shopee API: ${msg}`);
@@ -193,8 +246,9 @@ function normalize(node: RawNode): ShopeeProduct {
   const discountPercent = Math.max(0, Math.round(Number(node.priceDiscountRate ?? 0)));
   const originalPrice =
     discountPercent > 0 && discountPercent < 100 ? Math.round((price / (1 - discountPercent / 100)) * 100) / 100 : null;
-  // commissionRate vem como fração em string ("0.07") → converte para %.
-  const commissionRate = Math.round(Number(node.commissionRate ?? 0) * 10000) / 100;
+  // commissionRate vem como fração em string ("0.07") → converte para %. Ausente = desconhecida (null).
+  const rawCommission = node.commissionRate == null || node.commissionRate === "" ? NaN : Number(node.commissionRate);
+  const commissionRate = Number.isFinite(rawCommission) ? Math.round(rawCommission * 10000) / 100 : null;
 
   return {
     itemId: String(node.itemId),
@@ -221,37 +275,71 @@ export function isShopeeItemId(id: string) {
  * Consulta um produto pelo código. Retorna null se ele não está mais no programa
  * de afiliados (oferta encerrada).
  */
-export async function lookupProduct(itemId: string): Promise<ShopeeProduct | null> {
+export async function lookupProduct(itemId: string, opts: GraphqlOptions = {}): Promise<ShopeeProduct | null> {
   if (!isShopeeItemId(itemId)) return null;
   // itemId validado como só dígitos: seguro para entrar literal na consulta (o tipo do argumento é Int64).
   const query = `{ productOfferV2(itemId: ${itemId}, limit: 1) { nodes { ${NODE_FIELDS} } } }`;
-  const data = await graphql<{ productOfferV2: { nodes: RawNode[] } }>(query, {});
+  const data = await graphql<{ productOfferV2: { nodes: RawNode[] } }>(query, {}, opts);
   const node = data.productOfferV2.nodes.find((n) => String(n.itemId) === itemId);
   return node ? normalize(node) : null;
 }
 
-/** Consulta productOfferV2, pagina e filtra por desconto/comissão mínimos. */
-export async function searchOffers(keyword: string, options: SearchOptions = {}): Promise<ShopeeProduct[]> {
-  const { maxResults = 20, minDiscount = 0, minCommission = 0, sortType = 2, maxPages = 5 } = options;
-  const creds = await getShopeeCredentials();
-  const results: ShopeeProduct[] = [];
+export type SearchPageResult = { products: ShopeeProduct[]; hasNextPage: boolean; cacheHit: boolean };
+export type SearchPageOptions = GraphqlOptions & {
+  sortType?: number;
+  page?: number;
+  /** Reaproveita respostas desta idade (minutos); 0 desliga o cache. */
+  cacheMinutes?: number;
+};
 
-  for (let page = 1; page <= maxPages && results.length < maxResults; page++) {
-    const data = await graphql<{
-      productOfferV2: { nodes: RawNode[]; pageInfo: { hasNextPage: boolean } };
-    }>(PRODUCT_OFFER_QUERY, { keyword, sortType, page, limit: PAGE_LIMIT }, creds);
+/** Palavra-chave normalizada: "Perfume " e "perfume" usam a mesma entrada de cache. */
+export function normalizeKeyword(keyword: string) {
+  return keyword.trim().toLocaleLowerCase("pt-BR").replace(/\s+/g, " ");
+}
 
-    const { nodes, pageInfo } = data.productOfferV2;
-    for (const p of nodes.map(normalize)) {
-      if (p.discountPercent >= minDiscount && p.commissionRate >= minCommission && p.price > 0) {
-        results.push(p);
-        if (results.length >= maxResults) break;
-      }
+/**
+ * Uma página de productOfferV2 (50 itens, o máximo da API), sem filtros: a avaliação
+ * acontece depois, em etapa separada. Respostas recentes vêm do cache (tabela SearchCache);
+ * o cache guarda o JSON cru, então preços e prazos são recalculados a cada uso.
+ */
+export async function searchPage(keyword: string, opts: SearchPageOptions = {}): Promise<SearchPageResult> {
+  const { sortType = 2, page = 1, cacheMinutes = 0 } = opts;
+  const key = `v1|${sortType}|${page}|${PAGE_LIMIT}|${normalizeKeyword(keyword)}`;
+  type Payload = { nodes: RawNode[]; hasNextPage: boolean };
+
+  if (cacheMinutes > 0) {
+    const cached = await prisma.searchCache.findFirst({
+      where: { key, fetchedAt: { gte: new Date(Date.now() - cacheMinutes * 60_000) } },
+    });
+    if (cached) {
+      const payload = cached.payload as unknown as Payload;
+      return { products: payload.nodes.map(normalize), hasNextPage: payload.hasNextPage, cacheHit: true };
     }
-    if (!pageInfo.hasNextPage) break;
   }
 
-  return results;
+  const data = await graphql<{ productOfferV2: { nodes: RawNode[]; pageInfo: { hasNextPage: boolean } } }>(
+    PRODUCT_OFFER_QUERY,
+    { keyword, sortType, page, limit: PAGE_LIMIT },
+    opts,
+  );
+  const payload: Payload = { nodes: data.productOfferV2.nodes, hasNextPage: data.productOfferV2.pageInfo.hasNextPage };
+  if (cacheMinutes > 0) {
+    const json = payload as unknown as Prisma.InputJsonValue;
+    await prisma.searchCache.upsert({
+      where: { key },
+      create: { key, payload: json },
+      update: { payload: json, fetchedAt: new Date() },
+    });
+  }
+  return { products: payload.nodes.map(normalize), hasNextPage: payload.hasNextPage, cacheHit: false };
+}
+
+/** Apaga entradas de cache antigas (chamado pelo garimpo; barato). */
+export async function pruneSearchCache(olderThanMinutes: number) {
+  const { count } = await prisma.searchCache.deleteMany({
+    where: { fetchedAt: { lt: new Date(Date.now() - olderThanMinutes * 60_000) } },
+  });
+  return count;
 }
 
 const SHORT_LINK_MUTATION = /* GraphQL */ `
@@ -268,15 +356,16 @@ const SHORT_LINK_MUTATION = /* GraphQL */ `
  */
 export async function generateShortLink(
   itemId: string,
-  opts: { shopId?: string | null; originUrl?: string; subIds?: string[] } = {},
+  opts: { shopId?: string | null; originUrl?: string; subIds?: string[]; meter?: RequestMeter; maxAttempts?: number } = {},
 ): Promise<string> {
   const originUrl =
     opts.originUrl ??
     (opts.shopId ? `https://shopee.com.br/product/${opts.shopId}/${itemId}` : `https://shopee.com.br/-i.0.${itemId}`);
 
-  const data = await graphql<{ generateShortLink: { shortLink: string } }>(SHORT_LINK_MUTATION, {
-    originUrl,
-    subIds: (opts.subIds ?? ["curadoria"]).slice(0, 5),
-  });
+  const data = await graphql<{ generateShortLink: { shortLink: string } }>(
+    SHORT_LINK_MUTATION,
+    { originUrl, subIds: (opts.subIds ?? ["curadoria"]).slice(0, 5) },
+    { meter: opts.meter, maxAttempts: opts.maxAttempts },
+  );
   return data.generateShortLink.shortLink;
 }

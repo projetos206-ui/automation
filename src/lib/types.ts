@@ -4,6 +4,9 @@ export type CategoryDTO = {
   id: string;
   name: string;
   color: string;
+  minDiscount: number | null;
+  minCommission: number | null;
+  maxResults: number | null;
   createdAt: string;
   _count?: { offers: number; rules: number };
 };
@@ -12,11 +15,18 @@ export type RuleDTO = {
   id: string;
   categoryId: string;
   keyword: string;
-  minDiscount: number;
-  minCommission: number;
-  maxResults: number;
+  /** null = usa o da categoria / padrão do garimpo */
+  minDiscount: number | null;
+  minCommission: number | null;
+  maxResults: number | null;
   isActive: boolean;
   lastRunAt: string | null;
+  lockedUntil: string | null;
+  lastStatus: "SUCCESS" | "PARTIAL" | "ERROR" | null;
+  lastError: string | null;
+  lastDurationMs: number | null;
+  lastFound: number | null;
+  lastImported: number | null;
   createdAt: string;
   category: { id: string; name: string; color: string };
 };
@@ -37,8 +47,22 @@ export type OfferDTO = {
   publishedWhere: string | null;
   expiresAt: string | null;
   lastCheckedAt: string | null;
+  commissionRate: number | null;
+  rediscountedAt: string | null;
   createdAt: string;
   category: { id: string; name: string; color: string };
+};
+
+export type GarimpoSettingsDTO = {
+  minDiscount: number;
+  minCommission: number;
+  maxResults: number;
+  maxPages: number;
+  sortType: number;
+  concurrency: number;
+  cacheMinutes: number;
+  maxAttempts: number;
+  unknownCommission: "APPROVE" | "REJECT";
 };
 
 export type Paginated<T> = {
@@ -59,8 +83,20 @@ export type FetchRunSummary = {
   rulesProcessed: number;
   /** Regras que ficaram para a próxima rodada por falta de tempo. */
   rulesRemaining: number;
+  /** Regras puladas porque já estavam rodando em outro processo. */
+  rulesLocked: number;
+  /** Produtos devolvidos pela API (antes dos filtros). */
   found: number;
+  approved: number;
   created: number;
+  /** Ofertas pendentes que tiveram o preço atualizado. */
+  updated: number;
+  /** Duplicados: produtos aprovados que já existiam. */
   skipped: number;
+  discarded: number;
+  apiRequests: number;
+  cacheHits: number;
+  textsUpgraded: number;
+  durationMs: number;
   errors: { ruleId: string; keyword: string; message: string }[];
 };

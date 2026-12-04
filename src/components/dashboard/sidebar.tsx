@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { useState } from "react";
 import {
+  Activity,
   CheckCircle2,
   FolderTree,
   LayoutDashboard,
@@ -25,6 +26,7 @@ const links = [
   { href: "/dashboard/publicados", label: "Publicados", icon: CheckCircle2 },
   { href: "/dashboard/categorias", label: "Categorias", icon: FolderTree },
   { href: "/dashboard/regras", label: "Regras de busca", icon: Search },
+  { href: "/dashboard/monitoramento", label: "Monitoramento", icon: Activity },
   { href: "/dashboard/configuracoes", label: "Configurações", icon: Settings },
 ];
 

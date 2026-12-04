@@ -5,26 +5,37 @@ export type OfferStatusValue = z.infer<typeof offerStatusSchema>;
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Cor deve estar no formato #rrggbb");
 
+/** Número opcional: vazio/null = herda o padrão (categoria → configuração do garimpo). */
+const inherited = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === "" || v === undefined || v === null ? null : v), schema.nullable());
+
+const filterFields = {
+  minDiscount: inherited(z.coerce.number().int().min(0).max(99)),
+  /** Comissão mínima em % */
+  minCommission: inherited(z.coerce.number().min(0).max(100)),
+  maxResults: inherited(z.coerce.number().int().min(1).max(50)),
+};
+
 export const categoryCreateSchema = z.object({
   name: z.string().trim().min(1, "Nome obrigatório").max(60),
   color: hexColor,
+  ...filterFields,
 });
 export const categoryUpdateSchema = categoryCreateSchema.partial();
 
 export const ruleCreateSchema = z.object({
   categoryId: z.string().min(1, "Categoria obrigatória"),
   keyword: z.string().trim().min(1, "Palavra-chave obrigatória").max(120),
-  minDiscount: z.coerce.number().int().min(0).max(100).default(0),
-  minCommission: z.coerce.number().min(0).max(100).default(0),
-  maxResults: z.coerce.number().int().min(1).max(100).default(20),
+  ...filterFields,
   isActive: z.boolean().default(true),
 });
 export const ruleUpdateSchema = ruleCreateSchema.partial();
 
-/** Ativar/desativar várias regras de uma vez (todas, ou só as de uma categoria). */
+/** Ativar/desativar várias regras de uma vez: as regras visíveis (ids) ou as de uma categoria. */
 export const ruleBulkSchema = z.object({
   isActive: z.boolean(),
   categoryId: z.string().min(1).optional(),
+  ids: z.array(z.string().min(1)).max(2000).optional(),
 });
 
 const emptyToUndefined = (v: unknown) => (v === "" || v === null || v === "all" ? undefined : v);
@@ -111,6 +122,25 @@ export const offerTextUpdateSchema = z.object({
 export const shopeeCredentialsSchema = z.object({
   appId: z.string().trim().min(1, "App ID obrigatório").max(100),
   secretKey: z.string().trim().min(1, "Secret Key obrigatória").max(200),
+});
+
+export const garimpoSettingsSchema = z.object({
+  minDiscount: z.coerce.number().int().min(0).max(99),
+  minCommission: z.coerce.number().min(0).max(100),
+  maxResults: z.coerce.number().int().min(1).max(50),
+  maxPages: z.coerce.number().int().min(1).max(5),
+  /** Valores aceitos pela API (productOfferV2.sortType). */
+  sortType: z.coerce.number().int().min(1).max(5),
+  concurrency: z.coerce.number().int().min(1).max(4),
+  cacheMinutes: z.coerce.number().int().min(0).max(120),
+  maxAttempts: z.coerce.number().int().min(1).max(6),
+  unknownCommission: z.enum(["APPROVE", "REJECT"]),
+});
+
+export const monitoringQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(90).default(7),
+  categoryId: z.preprocess(emptyToUndefined, z.string().optional()),
+  ruleId: z.preprocess(emptyToUndefined, z.string().optional()),
 });
 
 export const runRulesSchema = z.object({
