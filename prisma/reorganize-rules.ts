@@ -3,8 +3,8 @@
  *   npm run db:reorganize           → só mostra o que mudaria
  *   npm run db:reorganize -- --apply → aplica (faça `npm run db:backup` antes)
  *
- * Nada é excluído: regras só mudam de categoria, têm erro de digitação corrigido ou,
- * quando juntavam dois produtos diferentes numa palavra-chave, viram duas regras.
+ * Regras mudam de categoria, têm erro de digitação ou termo vago corrigido, viram duas
+ * quando juntavam produtos diferentes, e as repetidas (lista DELETES) são excluídas.
  * Os filtros das regras ficam em branco (herdam o padrão: 15% / 3% / 15 produtos).
  */
 import { PrismaClient } from "@prisma/client";
@@ -47,12 +47,20 @@ const MOVES: { keyword: string; to: string; why: string }[] = [
   { keyword: "mochila masculina", to: "Acessórios e Bijuterias", why: "acessório" },
   { keyword: "sandália rasteira", to: "Calçados", why: "calçado, estava em Moda Feminina" },
   { keyword: "tênis casual masculino", to: "Calçados", why: "calçado, estava em Moda Masculina" },
+  { keyword: "cadeira de escritório", to: "Papelaria e Escritório", why: "item de escritório" },
 ];
 
 /** Erros de digitação que atrapalham a busca. */
-const RENAMES: { from: string; to: string }[] = [
+const RENAMES: { from: string; to: string; why?: string }[] = [
   { from: "Pijama infatil", to: "pijama infantil" },
   { from: "shampoo e condicionado", to: "shampoo e condicionador" },
+  // Termos vagos demais (traziam produto aleatório) → termo específico.
+  { from: "algodão", to: "algodão demaquilante", why: "termo vago" },
+  { from: "organizador", to: "organizador de gaveta", why: "termo vago" },
+  { from: "tvs", to: "smart tv", why: "termo vago" },
+  { from: "Moda plus", to: "plus size feminino", why: "termo vago" },
+  { from: "Colar de prata ou ouro", to: "colar feminino", why: "termo vago" },
+  { from: "óleo capilar e corporal", to: "óleo capilar", why: "termo vago" },
 ];
 
 /** Uma palavra-chave com dois produtos diferentes vira duas (a original é renomeada para a 1ª). */
@@ -71,6 +79,56 @@ const SPLITS: { from: string; parts: { keyword: string; category: string }[] }[]
       { keyword: "algodão", category: "Beleza" },
     ],
   },
+  {
+    from: "Tenis de mesa, pedal, corrida",
+    parts: [
+      { keyword: "raquete tênis de mesa", category: "Esporte e Fitness" },
+      { keyword: "tênis de corrida", category: "Esporte e Fitness" },
+    ],
+  },
+  {
+    from: "saltos e rasterinhas",
+    parts: [
+      { keyword: "salto alto", category: "Calçados" },
+      { keyword: "rasteirinha", category: "Calçados" },
+    ],
+  },
+  {
+    from: "cordões e aneis",
+    parts: [
+      { keyword: "cordão", category: "Acessórios e Bijuterias" },
+      { keyword: "anel feminino", category: "Acessórios e Bijuterias" },
+    ],
+  },
+  {
+    from: "Tênis e sandálias infantis",
+    parts: [
+      { keyword: "tênis infantil", category: "Bebês e Infantil" },
+      { keyword: "sandália infantil", category: "Bebês e Infantil" },
+    ],
+  },
+  {
+    from: "eletrodomésticos",
+    parts: [
+      { keyword: "liquidificador", category: "Casa e Cozinha" },
+      { keyword: "cafeteira", category: "Casa e Cozinha" },
+    ],
+  },
+];
+
+/**
+ * Pesquisas repetidas: a regra é excluída só se a que fica (keep) existir.
+ * As ofertas já encontradas continuam salvas (pertencem à categoria, não à regra).
+ */
+const DELETES: { keyword: string; keep: string }[] = [
+  { keyword: "perfumes", keep: "perfume" },
+  { keyword: "Vestidos", keep: "vestido feminino" },
+  { keyword: "Vestidos alinhados", keep: "vestido feminino" },
+  { keyword: "conjunto de panelas", keep: "jogo de panelas antiaderente" },
+  { keyword: "roupas esportivas", keep: "roupa academia" },
+  { keyword: "creme capilar", keep: "máscara capilar" },
+  { keyword: "creme de hidratação", keep: "hidratante corporal" },
+  { keyword: "brinquedos", keep: "brinquedo educativo" },
 ];
 
 const norm = (s: string) =>
@@ -114,7 +172,7 @@ async function main() {
   // 3. Erros de digitação.
   for (const rn of RENAMES) {
     for (const r of byKeyword(rn.from)) {
-      log(`"${rn.from}" → "${rn.to}" (erro de digitação)`);
+      log(`"${rn.from}" → "${rn.to}" (${rn.why ?? "erro de digitação"})`);
       if (APPLY) await prisma.searchRule.update({ where: { id: r.id }, data: { keyword: rn.to } });
     }
   }
@@ -137,10 +195,32 @@ async function main() {
     }
   }
 
+  // 4b. Exclusão das repetidas.
+  for (const d of DELETES) {
+    const keep = byKeyword(d.keep)[0];
+    for (const r of byKeyword(d.keyword)) {
+      if (!keep) {
+        console.log(`  ! "${d.keyword}" mantida: "${d.keep}" não existe`);
+        continue;
+      }
+      if (keep.isActive || r.isActive) {
+        // Se a excluída estava ativa, a que fica herda o "ativa".
+        if (r.isActive && !keep.isActive && APPLY) await prisma.searchRule.update({ where: { id: keep.id }, data: { isActive: true } });
+      }
+      log(`excluir "${r.keyword}" (${r.category.name}) — repetida de "${d.keep}"`);
+      if (APPLY) await prisma.searchRule.delete({ where: { id: r.id } });
+    }
+  }
+
   // 5. Filtros: em branco = herdam o padrão (15% desconto, 3% comissão, 15 produtos).
   const withOwn = rules.filter((r) => r.minDiscount != null || r.minCommission != null || r.maxResults != null).length;
-  log(`${withOwn} regra(s) passam a usar os filtros padrão (valores antigos ficam no backup)`);
-  if (APPLY) await prisma.searchRule.updateMany({ data: { minDiscount: null, minCommission: null, maxResults: null } });
+  // Só com --reset-filters: senão apagaria filtros próprios definidos depois.
+  if (process.argv.includes("--reset-filters")) {
+    log(`${withOwn} regra(s) passam a usar os filtros padrão (valores antigos ficam no backup)`);
+    if (APPLY) await prisma.searchRule.updateMany({ data: { minDiscount: null, minCommission: null, maxResults: null } });
+  } else if (withOwn) {
+    console.log(`  (${withOwn} regra(s) têm filtro próprio e foram mantidas; use --reset-filters para voltar ao padrão)`);
+  }
 
   // 6. Relatório: possíveis redundâncias (só aviso; nada é desativado automaticamente).
   const after = await prisma.searchRule.findMany({ include: { category: { select: { name: true } } } });
