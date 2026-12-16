@@ -3,23 +3,18 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, Pickaxe, Sparkles } from "lucide-react";
+import { Loader2, Pickaxe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { queryKeys, useGarimpoSettings } from "@/hooks/use-api";
 import { apiFetch } from "@/lib/fetcher";
 import type { GarimpoSettingsDTO } from "@/lib/types";
 
 type NumKey = Exclude<keyof GarimpoSettingsDTO, "unknownCommission" | "sortType" | "aiPickEnabled" | "aiPickPrompt">;
 
-const AI_PICK_EXAMPLE =
-  "Priorize produtos úteis para casa e cozinha, de marcas conhecidas e com muitas vendas. " +
-  "Evite capinhas, peças de reposição e itens muito parecidos entre si.";
 
 const FIELDS: { key: NumKey; label: string; hint: string; step?: string }[] = [
   { key: "minDiscount", label: "Desconto mínimo (%)", hint: "Padrão para regras e categorias sem valor próprio" },
@@ -127,39 +122,9 @@ export function GarimpoCard() {
                 </Select>
               </div>
             </div>
-            <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <Label htmlFor="aiPickEnabled" className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4" /> Gemini escolhe as melhores
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Depois dos filtros acima, o Gemini lê os produtos novos de cada pesquisa e escolhe, seguindo o seu
-                    critério, quais entram (até o limite de produtos por pesquisa). Se ele falhar, entram os de maior
-                    desconto.
-                  </p>
-                </div>
-                <Switch
-                  id="aiPickEnabled"
-                  checked={form.aiPickEnabled}
-                  onCheckedChange={(v) => setForm({ ...form, aiPickEnabled: v })}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="aiPickPrompt">Critério para o Gemini</Label>
-                <Textarea
-                  id="aiPickPrompt"
-                  rows={4}
-                  maxLength={2000}
-                  placeholder={AI_PICK_EXAMPLE}
-                  value={form.aiPickPrompt}
-                  onChange={(e) => setForm({ ...form, aiPickPrompt: e.target.value })}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Diga o que é uma boa oferta para o seu público. Vale para todas as pesquisas.
-                </p>
-              </div>
-            </div>
+            <p className="text-sm text-muted-foreground">
+              O critério para o Gemini escolher as melhores ofertas fica na tela de Regras de busca.
+            </p>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
               Salvar

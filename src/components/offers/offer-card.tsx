@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Check,
+  Clapperboard,
   Clock,
   Copy,
   Download,
@@ -23,7 +24,7 @@ import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { CategoryBadge } from "@/components/offers/category-badge";
-import { PublishDialog } from "@/components/offers/publish-dialog";
+import { PublishDialog, TIKTOK_UPLOAD_URL } from "@/components/offers/publish-dialog";
 import { useRegenerateText, useUpdateOfferStatus, useUpdateOfferText } from "@/hooks/use-api";
 import type { OfferDTO } from "@/lib/types";
 import { formatBRL, formatDateTime, formatTimeLeft } from "@/lib/utils";
@@ -170,6 +171,24 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return; // usuária fechou o menu
       toast.error(e instanceof Error ? e.message : "Não foi possível compartilhar");
+    }
+  }
+
+  /**
+   * TikTok: não dá para preencher o post por fora. Copia a legenda, abre o TikTok Studio
+   * e baixa a imagem para enviar lá (o link na legenda do TikTok não é clicável).
+   */
+  async function handleTikTok() {
+    await copyToClipboard(text);
+    window.open(TIKTOK_UPLOAD_URL, "_blank", "noopener,noreferrer");
+    toast.success("Legenda copiada e imagem baixada!", {
+      description: "No TikTok, envie a imagem baixada e cole (Ctrl+V) a legenda.",
+      duration: 15_000,
+    });
+    try {
+      await downloadImage(offer);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao baixar a imagem");
     }
   }
 
@@ -351,6 +370,17 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
               </Button>
             )}
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={handleTikTok}
+            disabled={!text}
+            title="Copia a legenda, baixa a imagem e abre o TikTok Studio"
+          >
+            <Clapperboard />
+            Postar no TikTok
+          </Button>
 
           {offer.status === "PENDING" && (
             <div className="grid grid-cols-[1fr_auto] gap-2">

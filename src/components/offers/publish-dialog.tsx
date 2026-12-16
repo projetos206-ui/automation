@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 const PRESETS = ["WhatsApp", "Telegram", "Instagram", "Facebook", "X (Twitter)", "TikTok"];
 /** Página de postagem do TikTok (TikTok Studio). Não há API para preencher o post: é só um atalho. */
-const TIKTOK_UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload";
+export const TIKTOK_UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload";
 const STORAGE_KEY = "last-published-where";
 
 export function PublishDialog({

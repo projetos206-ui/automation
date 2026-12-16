@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { AlertCircle, Loader2, Pencil, Play, Plus, Power, PowerOff, Trash2 } from "lucide-react";
 import { FilterInputs, toFilterForm, type FilterDefaults } from "@/components/dashboard/filter-inputs";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { AiPickCard } from "@/components/settings/ai-pick-card";
 import { CategoryBadge } from "@/components/offers/category-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -166,6 +167,8 @@ export default function RegrasPage() {
           <Plus /> Nova regra
         </Button>
       </PageHeader>
+
+      <AiPickCard />
 
       {!!rules.data?.length && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3">
