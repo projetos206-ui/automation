@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,7 +15,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
-const PRESETS = ["WhatsApp", "Telegram", "Instagram", "Facebook", "X (Twitter)"];
+const PRESETS = ["WhatsApp", "Telegram", "Instagram", "Facebook", "X (Twitter)", "TikTok"];
+/** Página de postagem do TikTok (TikTok Studio). Não há API para preencher o post: é só um atalho. */
+const TIKTOK_UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload";
 const STORAGE_KEY = "last-published-where";
 
 export function PublishDialog({
@@ -77,6 +79,18 @@ export function PublishDialog({
               </button>
             ))}
           </div>
+
+          {where.toLowerCase().startsWith("tiktok") && (
+            <a
+              href={TIKTOK_UPLOAD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+            >
+              <ExternalLink className="h-4 w-4" />
+              Abrir TikTok para postar
+            </a>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="where">Canal / grupo</Label>

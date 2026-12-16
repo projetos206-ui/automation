@@ -1,4 +1,6 @@
-# Garimpo a cada 5 minutos.
+# Chama o garimpo a cada 5 minutos: a limpeza de ofertas vencidas roda sempre e a busca
+# de ofertas novas só às 9h, 21h e à meia-noite das datas duplas (1/1 ... 12/12),
+# horário de Brasília (o próprio endpoint decide, ver src/services/garimpo/schedule.ts).
 # O plano Hobby da Vercel só permite cron diário, então o GitHub chama o endpoint
 # protegido /api/cron/fetch. Configure em Settings > Secrets and variables > Actions:
 #   GARIMPO_URL  = https://SEU-PROJETO.vercel.app/api/cron/fetch

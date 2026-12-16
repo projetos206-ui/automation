@@ -52,6 +52,7 @@ const DISCARD_LABELS: [string, string][] = [
   ["commission", "Comissão insuficiente"],
   ["duplicate", "Produto duplicado (já existia)"],
   ["overLimit", "Acima do limite por pesquisa"],
+  ["aiRejected", "Não escolhidas pelo Gemini"],
   ["invalidPrice", "Preço inválido ou incoerente"],
   ["incomplete", "Dados incompletos"],
   ["noLink", "Sem link válido"],

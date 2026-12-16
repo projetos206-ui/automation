@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, PackageSearch, Plus, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
+import { Loader2, PackageSearch, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { AddOfferDialog } from "@/components/offers/add-offer-dialog";
+import { DeleteDayDialog } from "@/components/offers/delete-day-dialog";
 import { OfferCard } from "@/components/offers/offer-card";
 import { Pagination } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
@@ -17,8 +18,33 @@ import { useCategories, useOffers, type OfferFilters } from "@/hooks/use-api";
 import { useDebounce } from "@/hooks/use-debounce";
 import { readBookmarkletPrefill, type BookmarkletPrefill } from "@/lib/bookmarklet";
 import { apiFetch } from "@/lib/fetcher";
-import type { FetchRunSummary } from "@/lib/types";
+import type { FetchRunSummary, OfferDTO } from "@/lib/types";
 import type { OfferStatusValue } from "@/lib/validations";
+
+const TIME_ZONE = "America/Sao_Paulo";
+const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }); // AAAA-MM-DD
+const dayLong = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, weekday: "long", day: "2-digit", month: "2-digit" });
+const dayShort = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, day: "2-digit", month: "2-digit" });
+
+/** Separa as ofertas da página por dia (de chegada ou, nas publicadas, de publicação). */
+function groupByDay(items: OfferDTO[], byPublished: boolean) {
+  const today = dayKey.format(new Date());
+  const yesterday = dayKey.format(new Date(Date.now() - 86_400_000));
+  const groups = new Map<string, { day: string; label: string; shortLabel: string; items: OfferDTO[] }>();
+  for (const o of items) {
+    const date = new Date((byPublished && o.publishedAt) || o.createdAt);
+    const day = dayKey.format(date);
+    let g = groups.get(day);
+    if (!g) {
+      const shortLabel = dayShort.format(date);
+      const label = day === today ? `Hoje, ${shortLabel}` : day === yesterday ? `Ontem, ${shortLabel}` : dayLong.format(date);
+      g = { day, label, shortLabel, items: [] };
+      groups.set(day, g);
+    }
+    g.items.push(o);
+  }
+  return Array.from(groups.values());
+}
 
 export default function OfertasPage() {
   const [categoryId, setCategoryId] = useState("all");
@@ -29,6 +55,7 @@ export default function OfertasPage() {
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
   const [prefill, setPrefill] = useState<BookmarkletPrefill | null>(null);
+  const [deleteDay, setDeleteDay] = useState<{ day: string; label: string } | null>(null);
 
   // Chegada pelo favorito "Enviar para curadoria" (?add=1&title=...): abre o formulário preenchido.
   useEffect(() => {
@@ -123,7 +150,7 @@ export default function OfertasPage() {
   const runNow = useMutation({
     mutationFn: async () => {
       const MAX_ROUNDS = 20;
-      const total = { created: 0, found: 0, processed: 0, errors: [] as FetchRunSummary["errors"] };
+      const total = { created: 0, found: 0, processed: 0, aiPickErrors: 0, errors: [] as FetchRunSummary["errors"] };
       const toastId = toast.loading("Buscando ofertas na Shopee…");
       try {
         for (let round = 1; round <= MAX_ROUNDS; round++) {
@@ -131,6 +158,7 @@ export default function OfertasPage() {
           total.created += s.created;
           total.found += s.found;
           total.processed += s.rulesProcessed;
+          total.aiPickErrors += s.aiPickErrors;
           total.errors.push(...s.errors);
           qc.invalidateQueries({ queryKey: ["offers"] });
           qc.invalidateQueries({ queryKey: ["stats"] });
@@ -148,13 +176,16 @@ export default function OfertasPage() {
       return total;
     },
     onSuccess: (t) => {
-      const msg = `${t.created} nova(s) oferta(s) · ${t.processed} regra(s) concluída(s)`;
+      const msg =
+        `${t.created} nova(s) oferta(s) · ${t.processed} regra(s) concluída(s)` +
+        (t.aiPickErrors ? ` · Gemini não conseguiu escolher em ${t.aiPickErrors} pesquisa(s) (entraram as de maior desconto)` : "");
       if (t.errors.length) {
         const uniq = Array.from(new Set(t.errors.map((e) => e.message)));
         toast.warning(`${msg}. ${t.errors.length} regra(s) com erro: ${uniq.slice(0, 2).join("; ")}`, {
           duration: 10_000,
         });
-      } else toast.success(msg);
+      } else if (t.aiPickErrors) toast.warning(msg, { duration: 10_000 });
+      else toast.success(msg);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -192,6 +223,12 @@ export default function OfertasPage() {
         </Button>
       </PageHeader>
       <AddOfferDialog open={addOpen} onOpenChange={openAdd} prefill={prefill} />
+      <DeleteDayDialog
+        day={deleteDay?.day ?? null}
+        label={deleteDay?.label ?? ""}
+        filters={filters}
+        onOpenChange={(o) => !o && setDeleteDay(null)}
+      />
 
       <Tabs value={categoryId} onValueChange={resetPage(setCategoryId)} className="mb-4">
         <TabsList>
@@ -257,15 +294,39 @@ export default function OfertasPage() {
         <div className="flex flex-col items-center gap-2 py-20 text-center text-muted-foreground">
           <PackageSearch className="h-10 w-10" />
           <p>Nenhuma oferta encontrada com esses filtros.</p>
-          <p className="text-sm">Cadastre regras de busca e aguarde o cron, ou clique em &quot;Buscar agora&quot;.</p>
+          <p className="text-sm">A busca automática roda às 9h, às 21h e à meia-noite das datas duplas (1/1, 2/2…). Ou clique em &quot;Buscar agora&quot;.</p>
         </div>
       ) : (
         <>
-          <div
-            className={`grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 ${offers.isFetching ? "opacity-70" : ""}`}
-          >
-            {offers.data.items.map((o) => (
-              <OfferCard key={o.id} offer={o} />
+          <div className={`space-y-8 ${offers.isFetching ? "opacity-70" : ""}`}>
+            {groupByDay(offers.data.items, status === "PUBLISHED").map((g) => (
+              <section key={g.day}>
+                <div className="mb-3 flex items-center justify-between gap-2 border-b pb-2">
+                  <h2 className="font-semibold capitalize">
+                    {g.label}{" "}
+                    <span className="text-sm font-normal normal-case text-muted-foreground">
+                      · {g.items.length} {g.items.length === 1 ? "oferta" : "ofertas"}
+                      {offers.data.totalPages > 1 ? " nesta página" : ""}
+                    </span>
+                  </h2>
+                  {status !== "PUBLISHED" && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => setDeleteDay({ day: g.day, label: g.shortLabel })}
+                    >
+                      <Trash2 />
+                      Excluir dia
+                    </Button>
+                  )}
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                  {g.items.map((o) => (
+                    <OfferCard key={o.id} offer={o} />
+                  ))}
+                </div>
+              </section>
             ))}
           </div>
           <Pagination

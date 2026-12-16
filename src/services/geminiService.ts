@@ -17,11 +17,26 @@ export type OfferTextInput = {
 };
 
 let client: GoogleGenerativeAI | null = null;
-function getModel() {
+function getClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY não configurada");
   client ??= new GoogleGenerativeAI(apiKey);
-  return client.getGenerativeModel(
+  return client;
+}
+
+/** Modelo que responde só JSON, para decisões (ex.: curadoria das ofertas). */
+export function getGeminiJsonModel(timeoutMs: number) {
+  return getClient().getGenerativeModel(
+    {
+      model: process.env.GEMINI_MODEL || "gemini-flash-lite-latest",
+      generationConfig: { temperature: 0.2, maxOutputTokens: 4096, responseMimeType: "application/json" },
+    },
+    { timeout: timeoutMs },
+  );
+}
+
+function getModel() {
+  return getClient().getGenerativeModel(
     {
       // Apelido "-latest" acompanha o modelo mais novo (modelos fixos são aposentados pelo Google).
       // A versão "lite" não gasta tempo raciocinando e responde em ~1s, ideal para textos curtos.

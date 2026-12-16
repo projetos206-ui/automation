@@ -16,6 +16,7 @@ import {
 import { FALLBACK_MARKER, fallbackOfferText, generateOfferText } from "@/services/geminiService";
 import { emptyDiscards, evaluateProducts, type DiscardReason, type Filters } from "@/services/garimpo/evaluate";
 import { getGarimpoSettings, resolveFilters } from "@/services/garimpo/settings";
+import { AI_PICK_MAX_CANDIDATES, pickBestProducts } from "@/services/garimpo/aiPick";
 
 /**
  * GARIMPO — fila de palavras-chave
@@ -43,6 +44,9 @@ const LOCK_MS = 90_000;
 /** Reescrita de textos pelo Gemini no tempo que sobra. */
 const TEXT_RESERVE_MS = 7_000;
 const TEXT_CONCURRENCY = 2;
+/** Curadoria pelo Gemini: só pede se sobrar esse tempo; a resposta tem no máximo AI_PICK_TIMEOUT_MS. */
+const AI_PICK_RESERVE_MS = 10_000;
+const AI_PICK_TIMEOUT_MS = 15_000;
 /** Registros de pesquisa mais antigos que isso são apagados (só a tabela de monitoramento). */
 const RUN_RETENTION_DAYS = 90;
 
@@ -56,6 +60,10 @@ type RuleOutcome = {
   duplicates: number;
   rediscounted: number;
   overLimit: number;
+  /** Aprovados que o Gemini não escolheu. */
+  aiRejected: number;
+  /** Erro da curadoria pelo Gemini (a pesquisa seguiu sem ela). */
+  aiError: string | null;
   pages: number;
   cacheHit: boolean;
   discarded: Record<DiscardReason, number>;
@@ -240,8 +248,28 @@ async function processRule(
 
   // ---- Novos: limite por pesquisa só conta produtos novos ----
   const fresh = evaluation.approved.filter((p) => !existingById.has(p.itemId));
-  const selected = fresh.slice(0, filters.maxResults);
-  const overLimit = fresh.length - selected.length;
+  let selected = fresh.slice(0, filters.maxResults);
+  let overLimit = fresh.length - selected.length;
+  let aiRejected = 0;
+  let aiError: string | null = null;
+
+  // Curadoria: o Gemini escolhe, entre os novos aprovados, os que melhor atendem ao critério.
+  const criteria = settings.aiPickPrompt.trim();
+  if (settings.aiPickEnabled && criteria && fresh.length && ctx.deadline - Date.now() > AI_PICK_RESERVE_MS) {
+    const pool = fresh.slice(0, AI_PICK_MAX_CANDIDATES);
+    try {
+      const picked = await pickBestProducts(
+        { criteria, keyword: rule.keyword, categoryName: rule.category.name, max: filters.maxResults, candidates: pool },
+        Math.min(AI_PICK_TIMEOUT_MS, ctx.deadline - Date.now() - 5_000),
+      );
+      selected = picked;
+      aiRejected = pool.length - picked.length;
+      overLimit = fresh.length - pool.length;
+    } catch (err) {
+      aiError = err instanceof Error ? err.message : String(err);
+      console.error("[garimpo] curadoria do Gemini falhou; seguindo sem ela:", aiError);
+    }
+  }
 
   const rows: Prisma.OfferCreateManyInput[] = [];
   for (const p of selected) {
@@ -306,6 +334,8 @@ async function processRule(
     duplicates: existingById.size + (rows.length - imported),
     rediscounted,
     overLimit,
+    aiRejected,
+    aiError,
     pages,
     cacheHit,
     discarded,
@@ -354,7 +384,14 @@ async function upgradeTexts(ids: string[], deadline: number) {
  * Executa o garimpo dentro de um orçamento de tempo. Mantém a assinatura antiga
  * (usada pelo cron e pelo botão "Buscar agora", que chama de novo enquanto sobrar regra).
  */
-export async function runFetchOffers(opts: { ruleId?: string; budgetMs?: number } = {}): Promise<FetchRunSummary> {
+export async function runFetchOffers(
+  opts: {
+    ruleId?: string;
+    budgetMs?: number;
+    /** Só regras que não rodaram desde esse instante (início da janela do garimpo agendado). */
+    notRunSince?: Date;
+  } = {},
+): Promise<FetchRunSummary> {
   const startedAt = Date.now();
   const deadline = startedAt + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
   const batchId = randomUUID();
@@ -363,7 +400,12 @@ export async function runFetchOffers(opts: { ruleId?: string; budgetMs?: number 
     getGarimpoSettings(),
     getShopeeCredentials(),
     prisma.searchRule.findMany({
-      where: opts.ruleId ? { id: opts.ruleId } : { isActive: true },
+      where: opts.ruleId
+        ? { id: opts.ruleId }
+        : {
+            isActive: true,
+            ...(opts.notRunSince && { OR: [{ lastRunAt: null }, { lastRunAt: { lt: opts.notRunSince } }] }),
+          },
       include: { category: true },
       orderBy: [{ lastRunAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }],
     }),
@@ -382,6 +424,7 @@ export async function runFetchOffers(opts: { ruleId?: string; budgetMs?: number 
     apiRequests: 0,
     cacheHits: 0,
     textsUpgraded: 0,
+    aiPickErrors: 0,
     durationMs: 0,
     errors: [],
   };
@@ -447,6 +490,7 @@ export async function runFetchOffers(opts: { ruleId?: string; budgetMs?: number 
               discardInvalidPrice: d.invalidPrice,
               discardNoLink: d.noLink,
               discardOverLimit: outcome?.overLimit ?? 0,
+              discardAi: outcome?.aiRejected ?? 0,
             },
           }),
           // Com erro também anda a fila (lastRunAt), senão a mesma pesquisa travaria o garimpo.
@@ -476,7 +520,8 @@ export async function runFetchOffers(opts: { ruleId?: string; budgetMs?: number 
         summary.created += o.imported;
         summary.updated += o.updated;
         summary.skipped += o.duplicates;
-        summary.discarded += Object.values(o.discarded).reduce((a, b) => a + b, 0) + o.overLimit;
+        summary.discarded += Object.values(o.discarded).reduce((a, b) => a + b, 0) + o.overLimit + o.aiRejected;
+        if (o.aiError) summary.aiPickErrors++;
         if (o.cacheHit) summary.cacheHits++;
         textQueue.push(...o.textQueue);
       }

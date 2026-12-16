@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { buildOfferWhere } from "@/lib/offer-filters";
 import { HttpError, handleApiError, readJson, requireSession } from "@/lib/api";
 import { offerCreateSchema, offersQuerySchema } from "@/lib/validations";
 import { offerCategorySelect, serializeOffer } from "@/lib/serializers";
@@ -96,26 +96,7 @@ export async function GET(req: Request) {
     const params = Object.fromEntries(new URL(req.url).searchParams);
     const q = offersQuerySchema.parse(params);
 
-    const dateField = q.status === "PUBLISHED" ? "publishedAt" : "createdAt";
-    const dateFilter: Prisma.DateTimeFilter = {};
-    if (q.dateFrom) dateFilter.gte = q.dateFrom;
-    if (q.dateTo) {
-      const end = new Date(q.dateTo);
-      // dateTo no formato YYYY-MM-DD inclui o dia inteiro
-      if (end.getUTCHours() === 0 && end.getUTCMinutes() === 0) end.setUTCDate(end.getUTCDate() + 1);
-      dateFilter.lt = end;
-    }
-
-    const where: Prisma.OfferWhereInput = {
-      categoryId: q.categoryId,
-      status: q.status,
-      discountPercent: q.minDiscount !== undefined ? { gte: q.minDiscount } : undefined,
-      title: q.search ? { contains: q.search, mode: "insensitive" } : undefined,
-      ...(Object.keys(dateFilter).length ? { [dateField]: dateFilter } : {}),
-      // Pendentes/descartadas com prazo vencido não aparecem (são apagadas pelo cron).
-      // Atenção: expiresAt nulo = sem prazo, precisa aparecer (NOT com NULL esconderia essas).
-      OR: [{ status: "PUBLISHED" }, { expiresAt: null }, { expiresAt: { gte: new Date() } }],
-    };
+    const where = buildOfferWhere(q);
 
     const [total, offers] = await prisma.$transaction([
       prisma.offer.count({ where }),

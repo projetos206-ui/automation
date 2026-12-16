@@ -2,11 +2,15 @@ import { NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
 import { runFetchOffers } from "@/services/fetchOffersJob";
 import { runExpireOffers } from "@/services/expireOffersJob";
+import { currentFetchWindow, nextFetchStart } from "@/services/garimpo/schedule";
 
 export const maxDuration = 60; // aumente no plano Pro da Vercel se houver muitas regras
 export const dynamic = "force-dynamic";
 
-/** Divisão do tempo da execução: primeiro limpa/verifica ofertas, depois busca novas. */
+/**
+ * Chamado a cada 5 min. A limpeza/verificação roda sempre; a busca de ofertas novas só
+ * nos horários do garimpo (9h, 21h e meia-noite das datas duplas, ver garimpo/schedule.ts).
+ */
 const EXPIRE_BUDGET_MS = 10_000; // roda a cada 5 min: pouco tempo por vez já dá conta
 const TOTAL_BUDGET_MS = 48_000;
 
@@ -27,9 +31,26 @@ export async function GET(req: Request) {
   try {
     const startedAt = Date.now();
     const expired = await runExpireOffers(EXPIRE_BUDGET_MS);
-    const summary = await runFetchOffers({ budgetMs: TOTAL_BUDGET_MS - (Date.now() - startedAt) });
+    const windowStart = currentFetchWindow();
+    const nextFetch = nextFetchStart().toISOString();
+    if (!windowStart) {
+      console.log("[cron] fora do horário de busca", { expired, nextFetch });
+      return NextResponse.json({ ok: true, fetched: false, nextFetch, expired, durationMs: Date.now() - startedAt });
+    }
+    const summary = await runFetchOffers({
+      budgetMs: TOTAL_BUDGET_MS - (Date.now() - startedAt),
+      notRunSince: windowStart,
+    });
     console.log("[cron] concluído", { expired, summary });
-    return NextResponse.json({ ok: true, ...summary, expired, durationMs: Date.now() - startedAt });
+    return NextResponse.json({
+      ok: true,
+      fetched: true,
+      window: windowStart.toISOString(),
+      nextFetch,
+      ...summary,
+      expired,
+      durationMs: Date.now() - startedAt,
+    });
   } catch (e) {
     console.error("[cron] erro", e);
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "Erro" }, { status: 500 });

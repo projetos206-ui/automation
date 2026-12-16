@@ -63,6 +63,8 @@ export type GarimpoSettingsDTO = {
   cacheMinutes: number;
   maxAttempts: number;
   unknownCommission: "APPROVE" | "REJECT";
+  aiPickEnabled: boolean;
+  aiPickPrompt: string;
 };
 
 export type Paginated<T> = {
@@ -97,6 +99,8 @@ export type FetchRunSummary = {
   apiRequests: number;
   cacheHits: number;
   textsUpgraded: number;
+  /** Pesquisas em que a curadoria do Gemini falhou (entraram os de maior desconto). */
+  aiPickErrors: number;
   durationMs: number;
   errors: { ruleId: string; keyword: string; message: string }[];
 };

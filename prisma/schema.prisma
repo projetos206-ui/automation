@@ -121,6 +121,10 @@ model GarimpoSettings {
   cacheMinutes      Int                     @default(10)
   maxAttempts       Int                     @default(3)
   unknownCommission UnknownCommissionPolicy @default(APPROVE)
+  /// Curadoria pelo Gemini: entre os produtos aprovados pelos filtros, ele escolhe quais entram.
+  aiPickEnabled     Boolean                 @default(false)
+  /// Critério da curadoria, escrito pelo usuário (ex.: "priorize itens de cozinha baratos").
+  aiPickPrompt      String                  @default("") @db.Text
   updatedAt         DateTime                @updatedAt
 }
 
@@ -153,6 +157,8 @@ model SearchRun {
   discardNoLink       Int             @default(0)
   /// Excedentes: aprovados além do limite de produtos por pesquisa.
   discardOverLimit    Int             @default(0)
+  /// Aprovados pelos filtros, mas não escolhidos pela curadoria do Gemini.
+  discardAi           Int             @default(0)
 
   @@index([startedAt])
   @@index([categoryId, startedAt])

@@ -22,6 +22,7 @@ const SUM_FIELDS = {
   discardInvalidPrice: true,
   discardNoLink: true,
   discardOverLimit: true,
+  discardAi: true,
 } as const;
 
 /**
@@ -108,6 +109,7 @@ export async function GET(req: Request) {
         invalidPrice: s.discardInvalidPrice ?? 0,
         noLink: s.discardNoLink ?? 0,
         overLimit: s.discardOverLimit ?? 0,
+        aiRejected: s.discardAi ?? 0,
         apiError: errors,
       },
       byKeyword: byKeyword.map((k) => ({
