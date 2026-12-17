@@ -13,6 +13,7 @@ export function serializeOffer(o: OfferWithCategory): OfferDTO {
     originalPrice: o.originalPrice === null ? null : Number(o.originalPrice),
     discountPercent: o.discountPercent,
     imageUrl: o.imageUrl,
+    videoUrl: o.videoUrl,
     affiliateLink: o.affiliateLink,
     aiText: o.aiText,
     status: o.status,

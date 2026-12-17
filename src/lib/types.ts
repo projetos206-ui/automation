@@ -40,6 +40,8 @@ export type OfferDTO = {
   originalPrice: number | null;
   discountPercent: number;
   imageUrl: string;
+  /** mp4 do produto para Shorts/Reels; null = produto sem vídeo capturado. */
+  videoUrl: string | null;
   affiliateLink: string;
   aiText: string | null;
   status: OfferStatusValue;

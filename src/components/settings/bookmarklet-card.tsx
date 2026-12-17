@@ -37,7 +37,7 @@ export function BookmarkletCard() {
           <Bookmark className="h-5 w-5" /> Botão &quot;Enviar para curadoria&quot;
         </CardTitle>
         <CardDescription>
-          Um favorito no navegador que traz título, preços e imagem do produto da Shopee que você está vendo para o
+          Um favorito no navegador que traz título, preços, imagem e vídeo (quando houver) do produto da Shopee que você está vendo para o
           formulário de oferta. Não usa robô nem guarda senha.
         </CardDescription>
       </CardHeader>

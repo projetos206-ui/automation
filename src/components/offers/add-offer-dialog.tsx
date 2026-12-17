@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Copy, ImageOff, Loader2, Sparkles } from "lucide-react";
+import { Copy, ImageOff, Loader2, Sparkles, Video } from "lucide-react";
 import type { BookmarkletPrefill } from "@/lib/bookmarklet";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +31,8 @@ type Form = {
   price: string;
   originalPrice: string;
   imageUrl: string;
+  /** mp4 do produto (Shorts/Reels); vazio = sem vídeo. */
+  videoUrl: string;
   productUrl: string;
   generateText: boolean;
   aiText: string;
@@ -60,6 +62,7 @@ const empty = (categoryId = ""): Form => ({
   price: "",
   originalPrice: "",
   imageUrl: "",
+  videoUrl: "",
   productUrl: "",
   generateText: true,
   aiText: "",
@@ -108,7 +111,7 @@ export function AddOfferDialog({
 
   const create = useMutation({
     mutationFn: () =>
-      apiFetch<{ offer: OfferDTO; usedFallback: boolean }>("/api/offers", {
+      apiFetch<{ offer: OfferDTO; usedFallback: boolean; videoAttached?: boolean }>("/api/offers", {
         method: "POST",
         json: {
           categoryId: form.categoryId,
@@ -117,17 +120,19 @@ export function AddOfferDialog({
           price,
           originalPrice,
           imageUrl: form.imageUrl,
+          videoUrl: form.videoUrl || undefined,
           productUrl: form.productUrl || undefined,
           expiresAt: computeExpiresAt(form),
           generateText: form.generateText,
           aiText: form.generateText ? undefined : form.aiText,
         },
       }),
-    onSuccess: ({ usedFallback }) => {
+    onSuccess: ({ usedFallback, videoAttached }) => {
       qc.invalidateQueries({ queryKey: ["offers"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
       qc.invalidateQueries({ queryKey: ["categories"] });
-      if (usedFallback) toast.warning("Oferta salva com texto padrão (Gemini indisponível). Você pode regenerar depois.");
+      if (videoAttached) toast.success("Produto já estava cadastrado: o vídeo foi adicionado à oferta existente");
+      else if (usedFallback) toast.warning("Oferta salva com texto padrão (Gemini indisponível). Você pode regenerar depois.");
       else toast.success("Oferta adicionada aos pendentes");
       if (addAnother) {
         setForm(empty(form.categoryId));
@@ -149,6 +154,7 @@ export function AddOfferDialog({
         price: toBRInput(prefill.price),
         originalPrice: toBRInput(prefill.originalPrice),
         imageUrl: prefill.imageUrl ?? "",
+        videoUrl: prefill.videoUrl ?? "",
         productUrl: prefill.productUrl ?? "",
       }),
     }));
@@ -311,6 +317,50 @@ export function AddOfferDialog({
             <p className="text-xs text-muted-foreground">
               Na página do produto, clique com o botão direito na foto e escolha &quot;Copiar endereço da imagem&quot;.
             </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="videoUrl" className="flex items-center gap-1.5">
+              <Video className="h-4 w-4" /> Vídeo do produto (opcional, para Shorts/Reels)
+            </Label>
+            {form.videoUrl ? (
+              <div className="flex gap-3">
+                <video
+                  src={form.videoUrl}
+                  controls
+                  muted
+                  preload="metadata"
+                  className="h-40 w-24 shrink-0 rounded-md border bg-black object-contain"
+                />
+                <div className="flex-1 space-y-1.5">
+                  <Input
+                    id="videoUrl"
+                    type="url"
+                    value={form.videoUrl}
+                    onChange={(e) => set("videoUrl", e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Vídeo encontrado na página da Shopee. Confira a prévia; apague o campo para salvar sem vídeo.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <>
+                <Input
+                  id="videoUrl"
+                  type="url"
+                  placeholder="Sem vídeo"
+                  value={form.videoUrl}
+                  onChange={(e) => set("videoUrl", e.target.value)}
+                />
+                {form.productUrl && (
+                  <p className="text-xs text-muted-foreground">
+                    Nenhum vídeo encontrado na página. Se o produto tiver vídeo, dê play nele na Shopee e clique no
+                    favorito de novo.
+                  </p>
+                )}
+              </>
+            )}
           </div>
 
           <div className="space-y-2">

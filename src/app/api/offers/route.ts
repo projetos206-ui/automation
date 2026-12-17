@@ -18,8 +18,9 @@ export const maxDuration = 30;
 
 /**
  * POST /api/offers — cadastro manual / pelo favorito.
- * Body: { categoryId, affiliateLink?, productUrl?, title, price, originalPrice?, imageUrl, generateText, aiText? }
+ * Body: { categoryId, affiliateLink?, productUrl?, title, price, originalPrice?, imageUrl, videoUrl?, generateText, aiText? }
  * Se `affiliateLink` não for um link curto de afiliado, ele é gerado pela Open API.
+ * Produto já cadastrado (ex.: pelo garimpo) + `videoUrl`: só anexa o vídeo a ele (200, videoAttached).
  */
 export async function POST(req: Request) {
   try {
@@ -35,7 +36,18 @@ export async function POST(req: Request) {
       (input.affiliateLink && parseShopeeProductUrl(input.affiliateLink)?.itemId) ||
       (input.affiliateLink ? await resolveShopeeItemId(input.affiliateLink) : null);
     if (itemId) {
-      const dup = await prisma.offer.findUnique({ where: { shopeeItemId: itemId }, select: { status: true } });
+      const dup = await prisma.offer.findUnique({
+        where: { shopeeItemId: itemId },
+        select: { id: true, status: true, videoUrl: true },
+      });
+      if (dup && input.videoUrl && dup.videoUrl !== input.videoUrl) {
+        const offer = await prisma.offer.update({
+          where: { id: dup.id },
+          data: { videoUrl: input.videoUrl },
+          include: { category: offerCategorySelect },
+        });
+        return NextResponse.json({ offer: serializeOffer(offer), usedFallback: false, videoAttached: true });
+      }
       if (dup) throw new HttpError(409, `Este produto já está cadastrado (status: ${dup.status.toLowerCase()})`);
     }
 
@@ -72,6 +84,7 @@ export async function POST(req: Request) {
         originalPrice: input.originalPrice ?? null,
         discountPercent,
         imageUrl: input.imageUrl,
+        videoUrl: input.videoUrl ?? null,
         affiliateLink,
         expiresAt: input.expiresAt ?? null,
         aiText: text,

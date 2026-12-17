@@ -2,8 +2,12 @@
  * Favorito "Enviar para curadoria".
  *
  * Roda na página de produto da Shopee que a própria usuária está vendo (sem robô,
- * sem senha guardada): lê título, preços e imagem, copia a URL do produto e abre
- * o formulário "Adicionar oferta" do app já preenchido.
+ * sem senha guardada): lê título, preços, imagem e — se a página tiver — o vídeo do
+ * produto, copia a URL do produto e abre o formulário "Adicionar oferta" já preenchido.
+ *
+ * Vídeo: só entra quando há um mp4 da Shopee na página (tag <video> ou arquivo já
+ * carregado). A Shopee costuma carregar o vídeo só depois do play, então se ele não
+ * vier, basta dar play no vídeo do produto e clicar no favorito de novo.
  *
  * O código fica em ES5 simples porque vira uma URL "javascript:".
  */
@@ -35,9 +39,13 @@ var cur=[],old=[],els=document.querySelectorAll("div,span,s,del");
 for(var x=0;x<els.length&&cur.length+old.length<12;x++){var el=els[x];var t=(el.textContent||"").replace(/\\s+/g," ").trim();if(t.length>20||!re.test(t))continue;var inner=false;for(var c=0;c<el.children.length;c++){if(re.test((el.children[c].textContent||"").replace(/\\s+/g," ").trim())){inner=true;break;}}if(inner)continue;var v=t.replace(/^R\\$\\s?/,"");(isStrike(el)?old:cur).push(v);}
 if(cur.length)price=cur[0];
 if(old.length)orig=old[0];
+function isVid(u){return /^https:\\/\\/[^\\/?#]*(susercontent\\.com|shopee\\.com\\.br)\\/[^?#]*(\\.mp4|\\/mms\\/)/i.test(u||"")&&!/\\.m3u8/i.test(u);}
+var video="",vs=document.querySelectorAll("video,video source");
+for(var vi=0;vi<vs.length&&!video;vi++){var vu=fixUrl(vs[vi].currentSrc||vs[vi].src||vs[vi].getAttribute("src"));if(isVid(vu))video=vu;}
+if(!video&&window.performance&&performance.getEntriesByType){var rs=performance.getEntriesByType("resource");for(var ri=rs.length-1;ri>=0;ri--){var rn=fixUrl(rs[ri].name);if(isVid(rn)){video=rn;break;}}}
 var productUrl=location.origin+location.pathname;
 try{navigator.clipboard.writeText(productUrl);}catch(e){}
-var q="add=1&title="+encodeURIComponent(title)+"&price="+encodeURIComponent(price)+"&originalPrice="+encodeURIComponent(orig)+"&imageUrl="+encodeURIComponent(image)+"&productUrl="+encodeURIComponent(productUrl);
+var q="add=1&title="+encodeURIComponent(title)+"&price="+encodeURIComponent(price)+"&originalPrice="+encodeURIComponent(orig)+"&imageUrl="+encodeURIComponent(image)+"&productUrl="+encodeURIComponent(productUrl)+(video?"&videoUrl="+encodeURIComponent(video):"");
 window.open(APP+"/dashboard/ofertas?"+q,"_blank");
 })();`;
 }
@@ -55,6 +63,8 @@ export type BookmarkletPrefill = {
   originalPrice?: string;
   imageUrl?: string;
   productUrl?: string;
+  /** mp4 do produto, só quando a página tinha um. */
+  videoUrl?: string;
 };
 
 /** Lê os dados enviados pelo favorito na URL (?add=1&...). */
@@ -68,5 +78,6 @@ export function readBookmarkletPrefill(search: string): BookmarkletPrefill | nul
     originalPrice: get("originalPrice"),
     imageUrl: get("imageUrl"),
     productUrl: get("productUrl"),
+    videoUrl: get("videoUrl"),
   };
 }

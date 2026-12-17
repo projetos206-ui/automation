@@ -63,6 +63,26 @@ export const offerStatusUpdateSchema = z
 
 /** Hosts de imagem da Shopee (mesma lista usada pelo proxy de download). */
 export const SHOPEE_IMAGE_HOST = /(^|\.)(susercontent\.com|shopee\.com\.br|shopee\.com)$/i;
+/** Hosts de vídeo da Shopee (mesmos CDNs; usada também pelo proxy de download do vídeo). */
+export const SHOPEE_VIDEO_HOST = SHOPEE_IMAGE_HOST;
+
+/** Vídeo da Shopee em https; vazio = sem vídeo. */
+export const shopeeVideoUrl = z.preprocess(
+  (v) => (v === "" || v === null ? undefined : v),
+  z
+    .string()
+    .trim()
+    .url("URL do vídeo inválida")
+    .refine((u) => {
+      try {
+        const url = new URL(u);
+        return url.protocol === "https:" && SHOPEE_VIDEO_HOST.test(url.hostname);
+      } catch {
+        return false;
+      }
+    }, "Use o endereço de um vídeo da Shopee")
+    .optional(),
+);
 
 const httpsUrl = z
   .string()
@@ -90,6 +110,8 @@ export const offerCreateSchema = z
     }, "Use o endereço de uma imagem da Shopee (botão direito na foto do produto > Copiar endereço da imagem)"),
     /** URL da página do produto (vinda do favorito); usada para descobrir o itemId. */
     productUrl: httpsUrl.optional(),
+    /** Vídeo do produto (vindo do favorito), só quando a página tinha um. */
+    videoUrl: shopeeVideoUrl,
     /** Quando a oferta acaba; vazio = sem prazo (ainda verificada pela API, se possível). */
     expiresAt: z.preprocess(
       (v) => (v === "" || v === null ? undefined : v),

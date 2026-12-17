@@ -17,6 +17,7 @@ import {
   Share2,
   Sparkles,
   Trash2,
+  Video,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -101,10 +102,29 @@ async function downloadImage(offer: OfferDTO) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Vídeo para Shorts/Reels: baixa pelo proxy (o CDN da Shopee não libera CORS para <a download>). */
+async function downloadVideo(offer: OfferDTO) {
+  const res = await fetch(`/api/offers/${offer.id}/video`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error ?? "Falha ao baixar o vídeo");
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `oferta-${offer.shopeeItemId}.mp4`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function OfferCard({ offer }: { offer: OfferDTO }) {
   const [publishOpen, setPublishOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [downloadingVideo, setDownloadingVideo] = useState(false);
+  const [showVideo, setShowVideo] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(offer.aiText ?? "");
 
@@ -203,6 +223,22 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
     }
   }
 
+  async function handleDownloadVideo() {
+    setDownloadingVideo(true);
+    try {
+      await downloadVideo(offer);
+      await copyToClipboard(text);
+      toast.success("Vídeo baixado e legenda copiada!", {
+        description: "No YouTube Shorts ou Reels, envie o vídeo e cole (Ctrl+V) a legenda.",
+        duration: 15_000,
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao baixar o vídeo");
+    } finally {
+      setDownloadingVideo(false);
+    }
+  }
+
   function handlePublish(where: string) {
     statusMutation.mutate(
       { id: offer.id, status: "PUBLISHED", publishedWhere: where },
@@ -239,8 +275,30 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
   return (
     <Card className="flex flex-col overflow-hidden">
       <div className="relative aspect-square bg-muted">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={offer.imageUrl} alt={offer.title} loading="lazy" className="h-full w-full object-cover" />
+        {offer.videoUrl && showVideo ? (
+          <video
+            src={offer.videoUrl}
+            poster={offer.imageUrl}
+            controls
+            autoPlay
+            muted
+            playsInline
+            className="h-full w-full bg-black object-contain"
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={offer.imageUrl} alt={offer.title} loading="lazy" className="h-full w-full object-cover" />
+        )}
+        {offer.videoUrl && (
+          <button
+            type="button"
+            onClick={() => setShowVideo((v) => !v)}
+            className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white shadow hover:bg-black/85"
+            title={showVideo ? "Mostrar a imagem" : "Ver o vídeo do produto"}
+          >
+            <Video className="h-3.5 w-3.5" /> {showVideo ? "Imagem" : "Vídeo"}
+          </button>
+        )}
         <CategoryBadge name={offer.category.name} color={offer.category.color} className="absolute left-2 top-2" />
         {offer.discountPercent > 0 && (
           <span className="absolute right-2 top-2 rounded-md bg-primary px-2 py-1 text-sm font-bold text-primary-foreground shadow">
@@ -381,6 +439,19 @@ export function OfferCard({ offer }: { offer: OfferDTO }) {
             <Clapperboard />
             Postar no TikTok
           </Button>
+          {offer.videoUrl && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={handleDownloadVideo}
+              disabled={downloadingVideo}
+              title="Baixa o vídeo do produto e copia a legenda para YouTube Shorts / Reels"
+            >
+              {downloadingVideo ? <Loader2 className="animate-spin" /> : <Video />}
+              Baixar vídeo (Shorts/Reels)
+            </Button>
+          )}
 
           {offer.status === "PENDING" && (
             <div className="grid grid-cols-[1fr_auto] gap-2">
