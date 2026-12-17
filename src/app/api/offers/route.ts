@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { buildOfferWhere } from "@/lib/offer-filters";
@@ -21,6 +22,8 @@ export const maxDuration = 30;
  * Body: { categoryId, affiliateLink?, productUrl?, title, price, originalPrice?, imageUrl, videoUrl?, generateText, aiText? }
  * Se `affiliateLink` não for um link curto de afiliado, ele é gerado pela Open API.
  * Produto já cadastrado (ex.: pelo garimpo) + `videoUrl`: só anexa o vídeo a ele (200, videoAttached).
+ * Um vídeo por categoria: anexar um vídeo tira o das outras ofertas pendentes da mesma categoria
+ * (as publicadas mantêm o delas). `videosReplaced` diz quantas perderam o vídeo.
  */
 export async function POST(req: Request) {
   try {
@@ -38,15 +41,23 @@ export async function POST(req: Request) {
     if (itemId) {
       const dup = await prisma.offer.findUnique({
         where: { shopeeItemId: itemId },
-        select: { id: true, status: true, videoUrl: true },
+        select: { id: true, status: true, videoUrl: true, categoryId: true },
       });
       if (dup && input.videoUrl && dup.videoUrl !== input.videoUrl) {
-        const offer = await prisma.offer.update({
-          where: { id: dup.id },
-          data: { videoUrl: input.videoUrl },
-          include: { category: offerCategorySelect },
+        const [cleared, offer] = await prisma.$transaction([
+          clearCategoryVideos(prisma, dup.categoryId, dup.id),
+          prisma.offer.update({
+            where: { id: dup.id },
+            data: { videoUrl: input.videoUrl },
+            include: { category: offerCategorySelect },
+          }),
+        ]);
+        return NextResponse.json({
+          offer: serializeOffer(offer),
+          usedFallback: false,
+          videoAttached: true,
+          videosReplaced: cleared.count,
         });
-        return NextResponse.json({ offer: serializeOffer(offer), usedFallback: false, videoAttached: true });
       }
       if (dup) throw new HttpError(409, `Este produto já está cadastrado (status: ${dup.status.toLowerCase()})`);
     }
@@ -75,28 +86,44 @@ export async function POST(req: Request) {
       ? await generateOfferTextSafe(textInput)
       : { text: input.aiText!, usedFallback: false };
 
-    const offer = await prisma.offer.create({
-      data: {
-        categoryId: input.categoryId,
-        shopeeItemId: itemId ?? `manual-${randomUUID()}`,
-        title: input.title,
-        price: input.price,
-        originalPrice: input.originalPrice ?? null,
-        discountPercent,
-        imageUrl: input.imageUrl,
-        videoUrl: input.videoUrl ?? null,
-        affiliateLink,
-        expiresAt: input.expiresAt ?? null,
-        aiText: text,
-        status: "PENDING",
-      },
-      include: { category: offerCategorySelect },
+    const { offer, videosReplaced } = await prisma.$transaction(async (tx) => {
+      const offer = await tx.offer.create({
+        data: {
+          categoryId: input.categoryId,
+          shopeeItemId: itemId ?? `manual-${randomUUID()}`,
+          title: input.title,
+          price: input.price,
+          originalPrice: input.originalPrice ?? null,
+          discountPercent,
+          imageUrl: input.imageUrl,
+          videoUrl: input.videoUrl ?? null,
+          affiliateLink,
+          expiresAt: input.expiresAt ?? null,
+          aiText: text,
+          status: "PENDING",
+        },
+        include: { category: offerCategorySelect },
+      });
+      // Um vídeo por categoria: só tira o das outras quando esta traz vídeo.
+      const cleared = input.videoUrl ? await clearCategoryVideos(tx, input.categoryId, offer.id) : { count: 0 };
+      return { offer, videosReplaced: cleared.count };
     });
 
-    return NextResponse.json({ offer: serializeOffer(offer), usedFallback }, { status: 201 });
+    return NextResponse.json(
+      { offer: serializeOffer(offer), usedFallback, videosReplaced },
+      { status: 201 },
+    );
   } catch (e) {
     return handleApiError(e);
   }
+}
+
+/** Tira o vídeo das outras ofertas pendentes da categoria (fica no máximo um por categoria). */
+function clearCategoryVideos(db: Prisma.TransactionClient, categoryId: string, keepId: string) {
+  return db.offer.updateMany({
+    where: { categoryId, status: "PENDING", videoUrl: { not: null }, id: { not: keepId } },
+    data: { videoUrl: null },
+  });
 }
 
 /**

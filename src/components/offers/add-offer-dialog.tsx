@@ -111,7 +111,7 @@ export function AddOfferDialog({
 
   const create = useMutation({
     mutationFn: () =>
-      apiFetch<{ offer: OfferDTO; usedFallback: boolean; videoAttached?: boolean }>("/api/offers", {
+      apiFetch<{ offer: OfferDTO; usedFallback: boolean; videoAttached?: boolean; videosReplaced?: number }>("/api/offers", {
         method: "POST",
         json: {
           categoryId: form.categoryId,
@@ -127,13 +127,15 @@ export function AddOfferDialog({
           aiText: form.generateText ? undefined : form.aiText,
         },
       }),
-    onSuccess: ({ usedFallback, videoAttached }) => {
+    onSuccess: ({ usedFallback, videoAttached, videosReplaced }) => {
       qc.invalidateQueries({ queryKey: ["offers"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
       qc.invalidateQueries({ queryKey: ["categories"] });
       if (videoAttached) toast.success("Produto já estava cadastrado: o vídeo foi adicionado à oferta existente");
       else if (usedFallback) toast.warning("Oferta salva com texto padrão (Gemini indisponível). Você pode regenerar depois.");
       else toast.success("Oferta adicionada aos pendentes");
+      if (videosReplaced)
+        toast.info("Um vídeo por categoria: o vídeo anterior desta categoria foi substituído por este");
       if (addAnother) {
         setForm(empty(form.categoryId));
         setImgError(false);
