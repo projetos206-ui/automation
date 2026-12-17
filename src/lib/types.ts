@@ -20,6 +20,8 @@ export type RuleDTO = {
   minCommission: number | null;
   maxResults: number | null;
   isActive: boolean;
+  /** Gerada pelo Gemini a partir do prompt da busca. */
+  fromPrompt: boolean;
   lastRunAt: string | null;
   lockedUntil: string | null;
   lastStatus: "SUCCESS" | "PARTIAL" | "ERROR" | null;
@@ -65,8 +67,13 @@ export type GarimpoSettingsDTO = {
   cacheMinutes: number;
   maxAttempts: number;
   unknownCommission: "APPROVE" | "REJECT";
+  /** Busca pelo prompt ligada: o Gemini gera as buscas e distribui os produtos nas categorias. */
   aiPickEnabled: boolean;
   aiPickPrompt: string;
+  /** Palavras-chave que o Gemini gerou a partir do prompt (só leitura). */
+  promptKeywords?: string[];
+  /** Erro ao gerar as buscas no último salvamento (só leitura). */
+  promptError?: string | null;
 };
 
 export type Paginated<T> = {

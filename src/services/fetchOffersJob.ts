@@ -17,11 +17,13 @@ import { FALLBACK_MARKER, fallbackOfferText, generateOfferText } from "@/service
 import { emptyDiscards, evaluateProducts, type DiscardReason, type Filters } from "@/services/garimpo/evaluate";
 import { getGarimpoSettings, resolveFilters } from "@/services/garimpo/settings";
 import { AI_PICK_MAX_CANDIDATES, pickBestProducts } from "@/services/garimpo/aiPick";
+import { ensureGeneralCategory, GENERAL_CATEGORY, isPromptSearch, syncPromptRules } from "@/services/garimpo/promptSearch";
 
 /**
  * GARIMPO — fila de palavras-chave
  *
- *  1. carrega as regras ativas (as que rodaram há mais tempo primeiro);
+ *  1. carrega as regras ativas (as que rodaram há mais tempo primeiro). Com a busca pelo
+ *     prompt ligada, só as regras geradas pelo Gemini a partir do prompt (promptSearch.ts);
  *  2. N workers (GarimpoSettings.concurrency) pegam regras da fila; cada regra é
  *     travada no banco (lockedUntil) para não rodar duas vezes ao mesmo tempo;
  *  3. busca na API (com cache curto e paginação só quando a 1ª página não basta);
@@ -29,6 +31,9 @@ import { AI_PICK_MAX_CANDIDATES, pickBestProducts } from "@/services/garimpo/aiP
  *  5. verifica duplicados em lote pelo ID do produto da Shopee;
  *  6. importa os novos em lote, atualiza preços dos já existentes e grava o histórico;
  *  7. registra a pesquisa em SearchRun (monitoramento).
+ *
+ * Na busca pelo prompt, a curadoria do Gemini também escolhe a categoria de cada produto
+ * novo; sem categoria específica (ou se o Gemini falhar), ele entra em "Geral".
  *
  * Os textos novos entram com o texto padrão e, no tempo que sobra, são reescritos pelo
  * Gemini (assim a busca não fica esperando a IA). Uma regra com erro não para as demais
@@ -51,6 +56,14 @@ const AI_PICK_TIMEOUT_MS = 15_000;
 const RUN_RETENTION_DAYS = 90;
 
 type RuleWithCategory = SearchRule & { category: Category };
+
+type JobContext = {
+  creds: ShopeeCredentials;
+  meter: RequestMeter;
+  deadline: number;
+  /** Categorias para distribuir os produtos da busca pelo prompt. */
+  categories: Pick<Category, "id" | "name">[];
+};
 
 type RuleOutcome = {
   found: number;
@@ -136,7 +149,7 @@ async function searchRule(
 async function processRule(
   rule: RuleWithCategory,
   settings: GarimpoSettings,
-  ctx: { creds: ShopeeCredentials; meter: RequestMeter; deadline: number },
+  ctx: JobContext,
 ): Promise<RuleOutcome> {
   const filters = resolveFilters(rule, rule.category, settings);
   const { products, pages, cacheHit } = await searchRule(rule, filters, settings, ctx);
@@ -248,7 +261,12 @@ async function processRule(
 
   // ---- Novos: limite por pesquisa só conta produtos novos ----
   const fresh = evaluation.approved.filter((p) => !existingById.has(p.itemId));
-  let selected = fresh.slice(0, filters.maxResults);
+  // Cada produto novo entra na categoria da regra, salvo quando o Gemini diz outra (busca pelo prompt).
+  const byName = new Map(ctx.categories.map((c) => [c.name.toLocaleLowerCase("pt-BR"), c]));
+  const ruleCategory = { id: rule.categoryId, name: rule.category.name };
+  const categoryFor = (name: string | null) =>
+    (name && byName.get(name.toLocaleLowerCase("pt-BR"))) || ruleCategory;
+  let selected = fresh.slice(0, filters.maxResults).map((product) => ({ product, category: ruleCategory }));
   let overLimit = fresh.length - selected.length;
   let aiRejected = 0;
   let aiError: string | null = null;
@@ -259,10 +277,17 @@ async function processRule(
     const pool = fresh.slice(0, AI_PICK_MAX_CANDIDATES);
     try {
       const picked = await pickBestProducts(
-        { criteria, keyword: rule.keyword, categoryName: rule.category.name, max: filters.maxResults, candidates: pool },
+        {
+          criteria,
+          keyword: rule.keyword,
+          categoryName: rule.category.name,
+          max: filters.maxResults,
+          candidates: pool,
+          ...(rule.fromPrompt && { categories: ctx.categories.map((c) => c.name).filter((n) => n !== GENERAL_CATEGORY) }),
+        },
         Math.min(AI_PICK_TIMEOUT_MS, ctx.deadline - Date.now() - 5_000),
       );
-      selected = picked;
+      selected = picked.map((p) => ({ product: p.product, category: categoryFor(p.categoryName) }));
       aiRejected = pool.length - picked.length;
       overLimit = fresh.length - pool.length;
     } catch (err) {
@@ -272,7 +297,7 @@ async function processRule(
   }
 
   const rows: Prisma.OfferCreateManyInput[] = [];
-  for (const p of selected) {
+  for (const { product: p, category } of selected) {
     let affiliateLink = p.offerLink;
     if (!affiliateLink) {
       // A busca normalmente já traz o link de afiliado; só gera um se vier vazio.
@@ -291,7 +316,7 @@ async function processRule(
     const id = randomUUID();
     rows.push({
       id,
-      categoryId: rule.categoryId,
+      categoryId: category.id,
       shopeeItemId: p.itemId,
       title: p.productName,
       price: p.price,
@@ -306,7 +331,7 @@ async function processRule(
         originalPrice: p.originalPrice,
         discountPercent: p.discountPercent,
         affiliateLink,
-        categoryName: rule.category.name,
+        categoryName: category.name,
       }),
       status: "PENDING",
       expiresAt: p.offerEndsAt,
@@ -396,19 +421,35 @@ export async function runFetchOffers(
   const deadline = startedAt + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
   const batchId = randomUUID();
 
-  const [settings, creds, rules] = await Promise.all([
-    getGarimpoSettings(),
-    getShopeeCredentials(),
+  const [settings, creds] = await Promise.all([getGarimpoSettings(), getShopeeCredentials()]);
+
+  // Busca pelo prompt: gera as palavras-chave de novo se o prompt mudou.
+  const promptMode = isPromptSearch(settings);
+  let promptError: string | null = null;
+  if (promptMode && !opts.ruleId) {
+    try {
+      await syncPromptRules(settings);
+    } catch (err) {
+      promptError = err instanceof Error ? err.message : String(err);
+      console.error("[garimpo] não deu para gerar as buscas do prompt:", promptError);
+    }
+  }
+
+  const [rules, categories] = await Promise.all([
     prisma.searchRule.findMany({
       where: opts.ruleId
         ? { id: opts.ruleId }
         : {
             isActive: true,
+            fromPrompt: promptMode, // só pelo prompt, ou só as regras manuais
             ...(opts.notRunSince && { OR: [{ lastRunAt: null }, { lastRunAt: { lt: opts.notRunSince } }] }),
           },
       include: { category: true },
       orderBy: [{ lastRunAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }],
     }),
+    promptMode
+      ? ensureGeneralCategory().then(() => prisma.category.findMany({ select: { id: true, name: true } }))
+      : Promise.resolve([]),
   ]);
 
   const summary: FetchRunSummary = {
@@ -426,7 +467,7 @@ export async function runFetchOffers(
     textsUpgraded: 0,
     aiPickErrors: 0,
     durationMs: 0,
-    errors: [],
+    errors: promptError ? [{ ruleId: "prompt", keyword: "prompt da busca", message: promptError }] : [],
   };
   const textQueue: string[] = [];
   const queue = [...rules];
@@ -448,7 +489,7 @@ export async function runFetchOffers(
         let outcome: RuleOutcome | null = null;
         let error: string | null = null;
         try {
-          outcome = await processRule(rule, settings, { creds, meter, deadline });
+          outcome = await processRule(rule, settings, { creds, meter, deadline, categories });
         } catch (err) {
           if (err instanceof ShopeeTimeBudgetError) {
             // Acabou o tempo no meio: devolve para a fila sem marcar como executada.

@@ -6,6 +6,9 @@ import type { ShopeeProduct } from "@/services/shopeeClient";
 /**
  * CURADORIA PELO GEMINI
  *
+ * Na busca pelo prompt, a mesma resposta também traz a categoria de cada produto escolhido
+ * (sem categoria específica, o garimpo põe em "Geral").
+ *
  * Depois dos filtros (desconto, comissão, duplicados), o Gemini recebe os produtos novos
  * aprovados de uma pesquisa e escolhe, seguindo o critério escrito pelo usuário, quais
  * entram como oferta (no máximo o limite da pesquisa). Os demais contam como
@@ -22,9 +25,13 @@ export type AiPickInput = {
   categoryName: string;
   max: number;
   candidates: ShopeeProduct[];
+  /** Busca pelo prompt: o Gemini também diz em qual destas categorias cada produto entra. */
+  categories?: string[];
 };
 
-export function buildPickPrompt({ criteria, keyword, categoryName, max, candidates }: AiPickInput) {
+export type AiPick = { product: ShopeeProduct; categoryName: string | null };
+
+export function buildPickPrompt({ criteria, keyword, categoryName, max, candidates, categories }: AiPickInput) {
   const lines = candidates.map((p, i) =>
     [
       `${i}. ${p.productName.slice(0, 140)}`,
@@ -38,8 +45,9 @@ export function buildPickPrompt({ criteria, keyword, categoryName, max, candidat
       .join(" | "),
   );
 
+  const classify = !!categories;
   return `Você faz a curadoria de ofertas da Shopee para um grupo de promoções.
-Pesquisa: "${keyword}" (categoria: ${categoryName}).
+Pesquisa: "${keyword}"${classify ? "" : ` (categoria: ${categoryName})`}.
 
 Critério do curador:
 ${criteria.trim()}
@@ -49,31 +57,47 @@ ${lines.join("\n")}
 
 Escolha os produtos que melhor atendem ao critério, do melhor para o pior, no máximo ${max}.
 Pode escolher menos (ou nenhum) se os outros não atenderem ao critério.
-Responda só com JSON no formato {"escolhidos": [números]}.`;
+${
+  classify
+    ? `Para cada produto escolhido, diga a categoria, usando exatamente um destes nomes: ${
+        categories.length ? categories.map((c) => `"${c}"`).join(", ") : "(nenhuma)"
+      }. Se nenhuma servir bem, use null.
+Responda só com JSON no formato {"escolhidos": [{"n": número, "categoria": "nome" ou null}]}.`
+    : `Responda só com JSON no formato {"escolhidos": [números]}.`
+}`;
 }
 
-/** Lê a resposta do Gemini: índices válidos, sem repetir, no máximo `max`. */
-export function parsePickResponse(raw: string, total: number, max: number): number[] {
+/** Lê a resposta do Gemini: índices válidos, sem repetir, no máximo `max`, com a categoria (se veio). */
+export function parsePickResponse(
+  raw: string,
+  total: number,
+  max: number,
+): { index: number; categoryName: string | null }[] {
   const json = raw.replace(/```[a-z]*|```/gi, "").trim();
   const data: unknown = JSON.parse(json);
   const list = Array.isArray(data) ? data : (data as { escolhidos?: unknown })?.escolhidos;
   if (!Array.isArray(list)) throw new Error("Resposta do Gemini sem a lista \"escolhidos\"");
-  const picked: number[] = [];
+  const picked: { index: number; categoryName: string | null }[] = [];
   for (const v of list) {
-    const i = typeof v === "string" ? Number(v) : v;
-    if (typeof i === "number" && Number.isInteger(i) && i >= 0 && i < total && !picked.includes(i)) picked.push(i);
+    const obj = v && typeof v === "object" ? (v as { n?: unknown; categoria?: unknown }) : null;
+    const rawIndex = obj ? obj.n : v;
+    const i = typeof rawIndex === "string" ? Number(rawIndex) : rawIndex;
+    const categoryName = typeof obj?.categoria === "string" && obj.categoria.trim() ? obj.categoria.trim() : null;
+    if (typeof i === "number" && Number.isInteger(i) && i >= 0 && i < total && !picked.some((p) => p.index === i)) {
+      picked.push({ index: i, categoryName });
+    }
     if (picked.length >= max) break;
   }
   return picked;
 }
 
 /** Pede ao Gemini os melhores produtos; devolve-os na ordem escolhida. Lança em caso de falha. */
-export async function pickBestProducts(input: AiPickInput, timeoutMs: number): Promise<ShopeeProduct[]> {
+export async function pickBestProducts(input: AiPickInput, timeoutMs: number): Promise<AiPick[]> {
   if (!input.candidates.length) return [];
   const result = await getGeminiJsonModel(timeoutMs).generateContent(buildPickPrompt(input));
   if (result.response.candidates?.[0]?.finishReason === "MAX_TOKENS") {
     throw new Error("Gemini cortou a resposta da curadoria");
   }
   const picked = parsePickResponse(result.response.text(), input.candidates.length, input.max);
-  return picked.map((i) => input.candidates[i]);
+  return picked.map((p) => ({ product: input.candidates[p.index], categoryName: p.categoryName }));
 }

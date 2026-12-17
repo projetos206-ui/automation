@@ -83,6 +83,8 @@ model SearchRule {
   minCommission  Float?
   maxResults     Int?
   isActive       Boolean          @default(true)
+  /// Criada pelo Gemini a partir do prompt da busca (recriada quando o prompt muda).
+  fromPrompt     Boolean          @default(false)
   lastRunAt      DateTime?
   /// Fila: enquanto no futuro, a regra está em execução e não é pega por outro processo.
   lockedUntil    DateTime?
@@ -127,6 +129,8 @@ model GarimpoSettings {
   aiPickEnabled     Boolean                 @default(false)
   /// Critério da curadoria, escrito pelo usuário (ex.: "priorize itens de cozinha baratos").
   aiPickPrompt      String                  @default("") @db.Text
+  /// Prompt que gerou as regras atuais (fromPrompt); diferente do aiPickPrompt = gerar de novo.
+  promptRulesFor    String                  @default("") @db.Text
   updatedAt         DateTime                @updatedAt
 }
 

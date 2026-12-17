@@ -253,7 +253,14 @@ export default function RegrasPage() {
                   <TableCell>
                     <Switch checked={r.isActive} onCheckedChange={() => toggle.mutate(r)} aria-label="Ativar regra" />
                   </TableCell>
-                  <TableCell className="font-medium">{r.keyword}</TableCell>
+                  <TableCell className="font-medium">
+                    {r.keyword}
+                    {r.fromPrompt && (
+                      <span className="ml-2 rounded-full border px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                        do prompt
+                      </span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <CategoryBadge name={r.category.name} color={r.category.color} />
                   </TableCell>

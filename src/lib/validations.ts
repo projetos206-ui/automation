@@ -158,10 +158,10 @@ export const garimpoSettingsSchema = z.object({
   maxAttempts: z.coerce.number().int().min(1).max(6),
   unknownCommission: z.enum(["APPROVE", "REJECT"]),
   aiPickEnabled: z.boolean().default(false),
-  aiPickPrompt: z.string().trim().max(2000, "Critério do Gemini: no máximo 2000 caracteres").default(""),
+  aiPickPrompt: z.string().trim().max(2000, "Prompt da busca: no máximo 2000 caracteres").default(""),
 })
   .refine((d) => !d.aiPickEnabled || !!d.aiPickPrompt, {
-    message: "Escreva o critério para o Gemini escolher as ofertas",
+    message: "Escreva o prompt da busca",
     path: ["aiPickPrompt"],
   });
 

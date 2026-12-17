@@ -13,7 +13,7 @@ import { queryKeys, useGarimpoSettings } from "@/hooks/use-api";
 import { apiFetch } from "@/lib/fetcher";
 import type { GarimpoSettingsDTO } from "@/lib/types";
 
-type NumKey = Exclude<keyof GarimpoSettingsDTO, "unknownCommission" | "sortType" | "aiPickEnabled" | "aiPickPrompt">;
+type NumKey = Exclude<keyof GarimpoSettingsDTO, "unknownCommission" | "sortType" | "aiPickEnabled" | "aiPickPrompt" | "promptKeywords" | "promptError">;
 
 
 const FIELDS: { key: NumKey; label: string; hint: string; step?: string }[] = [

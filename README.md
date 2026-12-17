@@ -63,6 +63,11 @@ duplicados em lote pelo ID da Shopee → importação em lote + histórico de pr
 em `SearchRun` (tela **Monitoramento**). Os textos entram com o modelo padrão e são reescritos
 pelo Gemini no tempo que sobra.
 
+- **Busca pelo prompt:** em Regras, ligue "Buscar pelo prompt" e descreva o que procurar. O Gemini
+  gera as pesquisas (regras marcadas "do prompt", refeitas só quando o prompt muda), escolhe os
+  melhores produtos e põe cada um numa categoria; sem categoria específica, vai para "Geral"
+  (criada automaticamente). Enquanto ligada, as regras manuais ficam pausadas
+  (`src/services/garimpo/promptSearch.ts`).
 - **Filtros:** padrão em Configurações → Garimpo (15% desconto, 3% comissão, 15 produtos);
   cada categoria e cada palavra-chave pode ter os seus (campo em branco = herda).
 - **A cada 5 minutos:** a Vercel Hobby só permite cron diário, então o workflow
