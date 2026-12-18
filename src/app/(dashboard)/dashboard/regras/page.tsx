@@ -134,7 +134,9 @@ export default function RegrasPage() {
   const [search, setSearch] = useState("");
   const term = search.trim().toLocaleLowerCase("pt-BR");
   // A lista e os botões em massa usam o mesmo filtro: só as regras visíveis são ativadas/desativadas.
-  const scoped = (rules.data ?? []).filter(
+  // As pesquisas do prompt não entram aqui: só rodam com a busca pelo prompt ligada.
+  const manualRules = (rules.data ?? []).filter((r) => !r.fromPrompt);
+  const scoped = manualRules.filter(
     (r) =>
       (bulkCategory === "all" || r.categoryId === bulkCategory) &&
       (!term || r.keyword.toLocaleLowerCase("pt-BR").includes(term)),
@@ -156,21 +158,86 @@ export default function RegrasPage() {
   });
 
   const noCategories = categories.data && categories.data.length === 0;
+  // Busca pelo prompt ligada: a tela mostra só o prompt e as pesquisas geradas por ele.
+  const promptMode = !!settings.data?.aiPickEnabled && !!settings.data.aiPickPrompt.trim();
+  const promptRules = (rules.data ?? []).filter((r) => r.fromPrompt);
+  const manualCount = manualRules.length;
 
   return (
     <div>
       <PageHeader
-        title="Regras de busca"
-        description="A busca automática e o botão &quot;Buscar agora&quot; usam só as regras ativas. Filtros em branco usam o padrão da categoria ou do garimpo."
+        title={promptMode ? "Busca pelo prompt" : "Regras de busca"}
+        description={
+          promptMode
+            ? "A busca automática e o botão \"Buscar agora\" pesquisam as promoções na Shopee a partir do prompt, e o Gemini coloca cada oferta escolhida na categoria certa."
+            : "A busca automática e o botão \"Buscar agora\" usam só as regras ativas. Filtros em branco usam o padrão da categoria ou do garimpo."
+        }
       >
-        <Button onClick={() => setForm(emptyForm(categories.data?.[0]?.id))} disabled={noCategories}>
-          <Plus /> Nova regra
-        </Button>
+        {!promptMode && (
+          <Button onClick={() => setForm(emptyForm(categories.data?.[0]?.id))} disabled={noCategories}>
+            <Plus /> Nova regra
+          </Button>
+        )}
       </PageHeader>
 
       <AiPickCard />
 
-      {!!rules.data?.length && (
+      {promptMode && (
+        <Card>
+          <div className="border-b px-4 py-3">
+            <p className="font-medium">Pesquisas feitas pelo prompt</p>
+            <p className="text-xs text-muted-foreground">
+              Geradas pelo Gemini a partir do prompt (mudam quando você muda o prompt). Cada oferta escolhida vai para a
+              categoria do produto, não para uma categoria da pesquisa.
+              {manualCount > 0 && ` As ${manualCount} regras cadastradas à mão estão pausadas e voltam se você desligar a busca pelo prompt.`}
+            </p>
+          </div>
+          {rules.isLoading ? (
+            <div className="flex justify-center py-10">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : !promptRules.length ? (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              Nenhuma pesquisa ainda. Salve o prompt para o Gemini gerar as pesquisas.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Pesquisa na Shopee</TableHead>
+                  <TableHead>Última execução</TableHead>
+                  <TableHead>Resultado</TableHead>
+                  <TableHead className="text-right">Executar</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {promptRules.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="font-medium">{r.keyword}</TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">{formatDateTime(r.lastRunAt)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-xs">
+                      <RuleResult rule={r} />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        title="Executar agora"
+                        disabled={run.isPending}
+                        onClick={() => run.mutate(r.id)}
+                      >
+                        {run.isPending && run.variables === r.id ? <Loader2 className="animate-spin" /> : <Play />}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Card>
+      )}
+
+      {!promptMode && !!manualRules.length && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3">
           <Select value={bulkCategory} onValueChange={setBulkCategory}>
             <SelectTrigger className="w-56">
@@ -217,18 +284,19 @@ export default function RegrasPage() {
         </div>
       )}
 
-      {noCategories && (
+      {!promptMode && noCategories && (
         <p className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
           Crie uma <Link href="/dashboard/categorias" className="underline">categoria</Link> antes de cadastrar regras.
         </p>
       )}
 
+      {!promptMode && (
       <Card>
         {rules.isLoading ? (
           <div className="flex justify-center py-16">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
-        ) : !rules.data?.length ? (
+        ) : !manualRules.length ? (
           <p className="py-16 text-center text-muted-foreground">Nenhuma regra cadastrada.</p>
         ) : !scoped.length ? (
           <p className="py-16 text-center text-muted-foreground">Nenhuma regra com esse filtro.</p>
@@ -269,21 +337,7 @@ export default function RegrasPage() {
                   <Effective own={r.maxResults} inherited={inheritedFor(r.categoryId)?.maxResults} />
                   <TableCell className="whitespace-nowrap text-muted-foreground">{formatDateTime(r.lastRunAt)}</TableCell>
                   <TableCell className="whitespace-nowrap text-xs">
-                    {r.lockedUntil && new Date(r.lockedUntil).getTime() > Date.now() ? (
-                      <span className="inline-flex items-center gap-1 text-blue-700">
-                        <Loader2 className="h-3 w-3 animate-spin" /> rodando
-                      </span>
-                    ) : r.lastStatus === "ERROR" ? (
-                      <span className="inline-flex items-center gap-1 text-destructive" title={r.lastError ?? ""}>
-                        <AlertCircle className="h-3 w-3" /> erro
-                      </span>
-                    ) : r.lastStatus ? (
-                      <span className="text-muted-foreground" title={`${r.lastDurationMs ?? 0} ms`}>
-                        {r.lastFound ?? 0} achados · {r.lastImported ?? 0} novos
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
+                    <RuleResult rule={r} />
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right">
                     <Button
@@ -321,6 +375,7 @@ export default function RegrasPage() {
           </Table>
         )}
       </Card>
+      )}
 
       <Dialog open={!!form} onOpenChange={(o) => !o && setForm(null)}>
         <DialogContent>
@@ -420,6 +475,32 @@ export default function RegrasPage() {
       </Dialog>
     </div>
   );
+}
+
+/** Situação da última execução de uma pesquisa. */
+function RuleResult({ rule: r }: { rule: RuleDTO }) {
+  if (r.lockedUntil && new Date(r.lockedUntil).getTime() > Date.now()) {
+    return (
+      <span className="inline-flex items-center gap-1 text-blue-700">
+        <Loader2 className="h-3 w-3 animate-spin" /> rodando
+      </span>
+    );
+  }
+  if (r.lastStatus === "ERROR") {
+    return (
+      <span className="inline-flex items-center gap-1 text-destructive" title={r.lastError ?? ""}>
+        <AlertCircle className="h-3 w-3" /> erro
+      </span>
+    );
+  }
+  if (r.lastStatus) {
+    return (
+      <span className="text-muted-foreground" title={`${r.lastDurationMs ?? 0} ms`}>
+        {r.lastFound ?? 0} achados · {r.lastImported ?? 0} novos
+      </span>
+    );
+  }
+  return <span className="text-muted-foreground">—</span>;
 }
 
 /** Valor efetivo do filtro; quando herdado, aparece mais claro com a indicação "padrão". */

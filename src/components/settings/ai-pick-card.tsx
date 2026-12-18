@@ -68,9 +68,10 @@ export function AiPickCard() {
                   <Sparkles className="h-4 w-4" /> Buscar pelo prompt
                 </Label>
                 <p className="text-sm text-muted-foreground">
-                  Com isto ligado, a busca é feita só pelo prompt: o Gemini transforma o texto em pesquisas na Shopee,
-                  escolhe os melhores produtos e coloca cada um na categoria certa (sem categoria específica, vai para
-                  &quot;Geral&quot;). As regras cadastradas à mão ficam pausadas. Desligado, valem as regras abaixo.
+                  Com isto ligado, a busca é feita só pelo prompt: o Gemini transforma o texto em pesquisas das
+                  promoções na Shopee, escolhe as melhores e coloca cada uma na categoria certa (sem categoria
+                  específica, vai para &quot;Geral&quot;). As regras cadastradas à mão ficam pausadas. Desligado, valem
+                  as regras.
                 </p>
               </div>
               <Switch id="aiPickEnabled" checked={enabled} onCheckedChange={setEnabled} />
@@ -94,16 +95,6 @@ export function AiPickCard() {
                 {save.isPending ? "Gerando buscas..." : "Salvar prompt"}
               </Button>
             </div>
-            {settings.data.aiPickEnabled && !!settings.data.promptKeywords?.length && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="text-muted-foreground">Buscas geradas:</span>
-                {settings.data.promptKeywords.map((k) => (
-                  <span key={k} className="rounded-full border bg-muted px-2 py-0.5">
-                    {k}
-                  </span>
-                ))}
-              </div>
-            )}
           </form>
         )}
       </CardContent>
